@@ -9,7 +9,7 @@
   <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
   <uses-sdk android:minSdkVersion="19" android:targetSdkVersion="35"/>
   <application android:name="io.github.devicebridge.android.BridgeRuntime" android:label="金甲虫ADB助手" android:icon="@drawable/ic_beetle" android:theme="@style/AppTheme" android:allowBackup="false" android:requestLegacyExternalStorage="true" android:usesCleartextTraffic="true" android:supportsRtl="true">
-    <activity android:name="io.github.devicebridge.android.MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
+    <activity android:name="io.github.devicebridge.android.MainActivity" android:configChanges="uiMode" android:exported="true" android:windowSoftInputMode="adjustResize">
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity>
     <activity android:name="io.github.devicebridge.android.ScreenActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="false"/>

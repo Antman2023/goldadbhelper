@@ -70,15 +70,17 @@ final class TerminalRenderer {
         private final Handler handler;
         private final BooleanSupplier current;
         private final TerminalRenderer renderer;
+        private final Runnable onEnded;
         private final TerminalOutputDecoder stdout = new TerminalOutputDecoder(), stderr = new TerminalOutputDecoder();
         private final TerminalTranscript.Pending pending = new TerminalTranscript.Pending();
         private final Runnable flushTask = this::flush;
         private boolean posted;
 
-        Output(Handler handler, BooleanSupplier current, TerminalRenderer renderer) {
+        Output(Handler handler, BooleanSupplier current, TerminalRenderer renderer, Runnable onEnded) {
             this.handler = handler;
             this.current = current;
             this.renderer = renderer;
+            this.onEnded = onEnded;
         }
 
         private void append(String text, int style) {
@@ -98,6 +100,11 @@ final class TerminalRenderer {
             append(stderr.finish(), TerminalTranscript.ERROR);
             String message = error == null ? null : String.valueOf(error.getMessage());
             append(safeText(TerminalTranscript.endedText(code, message)), TerminalTranscript.endedStyle(code, message));
+            handler.post(() -> {
+                if (!current.getAsBoolean()) return;
+                flush();
+                onEnded.run();
+            });
         }
 
         void error(Exception failure) {

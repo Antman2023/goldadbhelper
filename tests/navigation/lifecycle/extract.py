@@ -41,6 +41,7 @@ markers = ['private static final class ModulePage', 'private void invalidateFile
            'private void finishScopedWork(', 'private <T> void workScoped(',
            'private static boolean connectionLost(', 'private void onSessionLost(',
            'private void offerReconnect(', 'private void resolveReconnect(',
+           '@Override boolean hasPendingAppearanceChange()', '@Override boolean canRecreateForAppearance()',
            '@Override protected void onResume()', '@Override protected void onPause()']
 template = (root / 'tests/navigation/lifecycle/Nav02LifecycleTests.java.template').read_text()
 assert template.count('/* PRODUCTION_FRAGMENTS */') == 1

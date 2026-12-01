@@ -37,6 +37,8 @@ public final class NeighborPreparationTests extends Context {
     private Object getSystemService(String name){return new android.view.inputmethod.InputMethodManager();}
     private void ownDialog(ProgressDialog dialog){ownedDialogs.add(dialog);dialog.onDismiss=()->ownedDialogs.remove(dialog);}
     private void restoreModuleScroll(ModulePage entry){}
+    private void refreshAppearance(){}
+    private boolean hasPendingAppearanceChange(){return false;}
     private void moduleToolbar(){toolbars++;}
     private void closeTerminal(){terminalCloses++;}
     private void sendTerminal(String value){terminalStarts++;}

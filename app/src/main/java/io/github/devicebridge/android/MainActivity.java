@@ -1,15 +1,23 @@
 package io.github.devicebridge.android;
 
+import android.content.res.Configuration;
 import android.app.*;import android.content.*;import android.content.pm.*;import android.database.Cursor;import android.graphics.*;import android.hardware.usb.*;import android.net.*;import android.os.*;import android.provider.*;import android.text.*;import android.view.*;import android.widget.*;
 import io.github.devicebridge.core.*;import org.json.*;import java.io.*;import java.nio.charset.StandardCharsets;import java.security.*;import java.util.*;import java.util.concurrent.*;import java.util.concurrent.atomic.AtomicBoolean;import java.util.function.Consumer;
 
 public final class MainActivity extends ThemedActivity implements Ui.DialogOwner {
     private final List<Dialog> ownedDialogs=new ArrayList<>();
-    @Override public void ownDialog(Dialog dialog){ownedDialogs.add(dialog);dialog.setOnDismissListener(d->ownedDialogs.remove(dialog));}
+    @Override public void ownDialog(Dialog dialog){
+        ownedDialogs.add(dialog);
+        dialog.setOnDismissListener(d->{
+            ownedDialogs.remove(dialog);
+            if(hasPendingAppearanceChange())BridgeRuntime.UI.post(this::refreshAppearance);
+        });
+    }
     private final Consumer<AdbSession> sessionLossListener=this::onSessionLost;
     private AdbSession pendingReconnect;
     private AlertDialog reconnectDialog;
     private boolean resumed;
+    private boolean renderedDark;
 
     private static final String[] TABS={"设备信息","实用工具","远程控制","文件管理","应用管理","进程管理","运行命令"};
     private static final int PICK_UPLOAD=10,PICK_DOWNLOAD=11,PICK_INSTALL=12;
@@ -38,8 +46,21 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
     private List<SyncClient.Entry> pendingDownloads;private AdbSession pendingTarget;private String pendingRemoteDirectory;private String pendingPickerId;private String pendingUsbName;private int pendingUsbGeneration=-1;private int pendingInstallGeneration=-1;
     private final BroadcastReceiver usbReceiver=new BroadcastReceiver(){public void onReceive(Context c,Intent i){
         UsbDevice device=i.getParcelableExtra(UsbManager.EXTRA_DEVICE);if(device==null)return;
-        if("io.github.devicebridge.USB_PERMISSION".equals(i.getAction())){if(!device.getDeviceName().equals(pendingUsbName)||pendingUsbGeneration!=generation){pendingUsbName=null;pendingUsbGeneration=-1;return;}pendingUsbName=null;pendingUsbGeneration=-1;if(i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED,false))connectUsb(device);else Ui.message(MainActivity.this,"USB授权被拒绝","未连接设备。可重新选择设备并授权。");}
+        if("io.github.devicebridge.USB_PERMISSION".equals(i.getAction())){
+            if(!device.getDeviceName().equals(pendingUsbName))return;
+            boolean current=pendingUsbGeneration==generation;
+            pendingUsbName=null;pendingUsbGeneration=-1;
+            if(current){
+                if(i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED,false))connectUsb(device);
+                else Ui.message(MainActivity.this,"USB授权被拒绝","未连接设备。可重新选择设备并授权。");
+            }
+            BridgeRuntime.UI.post(MainActivity.this::refreshAppearance);
+        }
         else if(UsbManager.ACTION_USB_DEVICE_DETACHED.equals(i.getAction())){
+            if(device.getDeviceName().equals(pendingUsbName)){
+                pendingUsbName=null;pendingUsbGeneration=-1;
+                BridgeRuntime.UI.post(MainActivity.this::refreshAppearance);
+            }
             String target="USB "+device.getDeviceName();
             AdbSession session=BridgeRuntime.session();
             if(session!=null&&target.equals(session.target())&&(session==viewSession||session==pendingReconnect)){
@@ -48,13 +69,14 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
             }else BridgeRuntime.get().disconnect(target);
         }
     }};
-    @Override public void onCreate(Bundle saved){super.onCreate(saved);prefs=getSharedPreferences("settings",MODE_PRIVATE);hidden=prefs.getBoolean("show_hidden",false);
+    @Override public void onCreate(Bundle saved){super.onCreate(saved);renderedDark=Ui.dark(this);prefs=getSharedPreferences("settings",MODE_PRIVATE);hidden=prefs.getBoolean("show_hidden",false);
         IntentFilter f=new IntentFilter("io.github.devicebridge.USB_PERMISSION");f.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);if(Build.VERSION.SDK_INT>=33)registerReceiver(usbReceiver,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(usbReceiver,f);
         Object retained=getLastNonConfigurationInstance();if(retained instanceof RotationState&&((RotationState)retained).session==BridgeRuntime.session()){
             pendingRotation=(RotationState)retained;page=pendingRotation.values.getInt("page",0);
         }else if(saved!=null)page=saved.getInt("page",-1);
         AdbSession session=BridgeRuntime.session();
-        if(session!=null&&session.state()==AdbSession.State.CONNECTED)showDevice(Math.max(0,page));
+        boolean restoreConnections=page<0&&saved!=null&&saved.containsKey("page");
+        if(!restoreConnections&&session!=null&&session.state()==AdbSession.State.CONNECTED)showDevice(Math.max(0,page));
         else{
             if(connectionLost(session)&&(page>=0||(saved!=null&&saved.getBoolean("reconnect_pending"))))pendingReconnect=session;
             showConnections();
@@ -62,6 +84,27 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
         if(!prefs.getBoolean("policy_v1",false))new AlertDialog.Builder(this).setTitle("欢迎使用金甲虫ADB助手").setMessage("金甲虫ADB助手是独立开发的设备管理工具。仅管理你拥有或获准管理的设备。ADB可读取和修改设备数据；删除、清除数据、刷写等可能造成不可恢复损失。连接密钥只保存在本机私有目录，配对码不保存，不接入原应用的账号、授权或付费服务。\n\n当前为开发验证版，功能与兼容性仍在逐项测试。").setCancelable(false).setNegativeButton("拒绝并退出",(d,w)->finish()).setPositiveButton("同意并继续",(d,w)->prefs.edit().putBoolean("policy_v1",true).apply()).show();
     }
     @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("path",path);b.putInt("page",page);b.putBoolean("reconnect_pending",pendingReconnect!=null);}
+
+    @Override public void onConfigurationChanged(Configuration configuration){
+        super.onConfigurationChanged(configuration);
+        refreshAppearance();
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus){
+        super.onWindowFocusChanged(hasFocus);
+        if(hasFocus)refreshAppearance();
+    }
+
+    @Override boolean hasPendingAppearanceChange(){
+        return super.hasPendingAppearanceChange()||renderedDark!=Ui.dark(this);
+    }
+
+    @Override boolean canRecreateForAppearance(){
+        if(!resumed||!hasWindowFocus()||!scopes.isEmpty()||!ownedDialogs.isEmpty())return false;
+        if(pendingUsbName!=null&&pendingUsbGeneration==generation)return false;
+        InteractiveShell shell=interactiveShell;
+        return page!=6||((terminalTask==null||terminalTask.isDone())&&(shell==null||shell.isClosed()));
+    }
     private void layout(String heading){generation++;root=new CollapsingRoot(this);root.setBackgroundColor(Ui.page(this));Ui.inset(this,root);setContentView(root);bar=Ui.row(this);bar.setPadding(Ui.dp(this,4),0,Ui.dp(this,4),0);bar.addView(new IconView(this,IconView.Kind.MENU,Ui.muted(this),"打开导航菜单",this::navigation),new LinearLayout.LayoutParams(Ui.dp(this,48),Ui.dp(this,56)));title=Ui.text(this,heading,22);Ui.expanded(bar,title);if(page!=0)bar.addView(new IconView(this,IconView.Kind.MORE,Ui.muted(this),"更多选项",this::menu),new LinearLayout.LayoutParams(Ui.dp(this,44),Ui.dp(this,56)));root.addView(bar);content=Ui.col(this);Ui.fill(root,content);}
     private void navigation(){if(page<0){menu();return;}final Dialog drawer=new Dialog(this);LinearLayout panel=Ui.col(this);panel.setBackgroundColor(Ui.surface(this));AdbSession session=BridgeRuntime.session();TextView header=Ui.text(this,session==null?"设备":session.target(),20);header.setTextColor(Ui.accent(this));header.setPadding(Ui.dp(this,18),Ui.dp(this,42),Ui.dp(this,18),Ui.dp(this,26));panel.addView(header);panel.addView(Ui.divider(this));String[] values=new String[10];System.arraycopy(TABS,0,values,0,7);values[7]="设置";values[8]="离开设备";values[9]="断开设备";ListView list=new ListView(this);list.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_list_item_activated_1,values));list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);list.setItemChecked(page,true);list.setOnItemClickListener((a,v,w,id)->{if(w<7){selectModule(w);list.setItemChecked(w,true);return;}drawer.dismiss();if(w==7)startActivity(new Intent(this,SettingsActivity.class));else if(w==8)showConnections();else{if(session!=null)BridgeRuntime.get().disconnect(session);showConnections();}});Ui.fill(panel,list);drawer.setContentView(panel);Window window=drawer.getWindow();if(window!=null){window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Ui.surface(this)));window.setGravity(Gravity.START|Gravity.TOP);window.setLayout(Ui.dp(this,290),-1);}drawer.show();ownDialog(drawer);if(window!=null)window.setLayout(Ui.dp(this,290),-1);}
     private ExternalAdbController externalAdbController(){
@@ -78,11 +121,12 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
         else if(page==2)new AlertDialog.Builder(this).setItems(new String[]{"高级设置","控制帮助","开源组件"},(d,w)->{if(w==0)RemoteSettingsView.showAdvanced(this);else if(w==1)RemoteSettingsView.showHelp(this);else RemoteSettingsView.showProvenance(this);}).show();else if(page==3)fileMenu();else if(page==4)appMenu();else if(page==6)terminalMenu();else new AlertDialog.Builder(this).setItems(new String[]{"刷新","设置","离开设备"},(d,w)->{if(w==0)showDevice(page);else if(w==1)startActivity(new Intent(this,SettingsActivity.class));else showConnections();}).show();}
     private void showConnections(){disposeModules();closeTerminal();fileEntries.clear();packages.clear();selected.clear();fileDataSession=null;appDataSession=null;viewSession=null;page=-1;generation++;
         root=Ui.col(this);root.setBackgroundColor(Ui.page(this));Ui.inset(this,root);setContentView(root);bar=Ui.row(this);bar.setPadding(Ui.dp(this,8),Ui.dp(this,8),Ui.dp(this,6),0);bar.addView(new IconView(this,IconView.Kind.HELP,Ui.color(this,R.color.ui_pink),"帮助",()->Ui.message(this,"连接帮助","请在目标设备开启USB调试后通过OTG连接，或输入设备无线调试的IP地址与连接端口。Android11+请先使用右上角配对入口，配对端口与连接端口不同。旧式TCP连接不加密，仅在可信网络中使用。OTG连接后，可在更多选项中刷新设备列表并选择USB设备。")),new LinearLayout.LayoutParams(Ui.dp(this,48),Ui.dp(this,56)));View space=new View(this);bar.addView(space,new LinearLayout.LayoutParams(0,1,1));bar.addView(new IconView(this,IconView.Kind.LINK,Ui.color(this,R.color.ui_purple),"无线调试配对",this::pairing),new LinearLayout.LayoutParams(Ui.dp(this,48),Ui.dp(this,56)));bar.addView(new IconView(this,IconView.Kind.BOLT,Ui.color(this,R.color.ui_teal),"Fastboot",()->startActivity(new Intent(this,FastbootActivity.class))),new LinearLayout.LayoutParams(Ui.dp(this,48),Ui.dp(this,56)));bar.addView(new IconView(this,IconView.Kind.MORE,Ui.muted(this),"更多选项",this::menu),new LinearLayout.LayoutParams(Ui.dp(this,42),Ui.dp(this,56)));root.addView(bar);
-        ScrollView scroll=new ScrollView(this);content=Ui.col(this);scroll.addView(content);Ui.fill(root,scroll);content.setPadding(Ui.dp(this,18),0,Ui.dp(this,18),Ui.dp(this,24));ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.ic_beetle);icon.setContentDescription("金甲虫ADB助手");LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(Ui.dp(this,72),Ui.dp(this,72));ip.gravity=Gravity.CENTER_HORIZONTAL;ip.topMargin=Ui.dp(this,32);ip.bottomMargin=Ui.dp(this,32);content.addView(icon,ip);
-        LinearLayout address=Ui.row(this);address.setBackground(Ui.rounded(Ui.surface(this),Ui.dp(this,22)));address.addView(new IconView(this,IconView.Kind.HISTORY,Ui.color(this,R.color.ui_warning),"连接历史",this::history),new LinearLayout.LayoutParams(Ui.dp(this,48),Ui.dp(this,60)));AutoCompleteTextView host=new AutoCompleteTextView(this);host.setTextSize(19);host.setTextColor(Ui.ink(this));host.setHintTextColor(Ui.muted(this));host.setHint("请输入IP地址或使用OTG连接");host.setSingleLine(false);host.setMaxLines(2);host.setBackgroundColor(android.graphics.Color.TRANSPARENT);host.setPadding(Ui.dp(this,4),Ui.dp(this,8),0,Ui.dp(this,8));host.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_dropdown_item_1line,historyValues()));address.addView(host,new LinearLayout.LayoutParams(0,Ui.dp(this,66),1));address.addView(new IconView(this,IconView.Kind.SEARCH,Ui.accent(this),"扫描局域网",this::scanNetwork),new LinearLayout.LayoutParams(Ui.dp(this,44),Ui.dp(this,60)));content.addView(address,new LinearLayout.LayoutParams(-1,Ui.dp(this,66)));
+        ScrollView scroll=new ScrollView(this);scroll.setId(R.id.connection_scroll);content=Ui.col(this);scroll.addView(content);Ui.fill(root,scroll);content.setPadding(Ui.dp(this,18),0,Ui.dp(this,18),Ui.dp(this,24));ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.ic_beetle);icon.setContentDescription("金甲虫ADB助手");LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(Ui.dp(this,72),Ui.dp(this,72));ip.gravity=Gravity.CENTER_HORIZONTAL;ip.topMargin=Ui.dp(this,32);ip.bottomMargin=Ui.dp(this,32);content.addView(icon,ip);
+        LinearLayout address=Ui.row(this);address.setBackground(Ui.rounded(Ui.surface(this),Ui.dp(this,22)));address.addView(new IconView(this,IconView.Kind.HISTORY,Ui.color(this,R.color.ui_warning),"连接历史",this::history),new LinearLayout.LayoutParams(Ui.dp(this,48),Ui.dp(this,60)));AutoCompleteTextView host=new AutoCompleteTextView(this);host.setId(R.id.connection_address);host.setTextSize(19);host.setTextColor(Ui.ink(this));host.setHintTextColor(Ui.muted(this));host.setHint("请输入IP地址或使用OTG连接");host.setSingleLine(false);host.setMaxLines(2);host.setBackgroundColor(android.graphics.Color.TRANSPARENT);host.setPadding(Ui.dp(this,4),Ui.dp(this,8),0,Ui.dp(this,8));host.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_dropdown_item_1line,historyValues()));address.addView(host,new LinearLayout.LayoutParams(0,Ui.dp(this,66),1));address.addView(new IconView(this,IconView.Kind.SEARCH,Ui.accent(this),"扫描局域网",this::scanNetwork),new LinearLayout.LayoutParams(Ui.dp(this,44),Ui.dp(this,60)));content.addView(address,new LinearLayout.LayoutParams(-1,Ui.dp(this,66)));
         TextView connect=Ui.text(this,"连接",16);connect.setGravity(Gravity.CENTER);connect.setTextColor(Ui.color(this,R.color.ui_on_accent));connect.setBackground(Ui.rounded(Ui.accent(this),Ui.dp(this,28)));connect.setOnClickListener(v->connectTcp(host.getText().toString()));connect.setFocusable(true);connect.setClickable(true);LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-1,Ui.dp(this,44));cp.topMargin=Ui.dp(this,31);content.addView(connect,cp);
         List<AdbSession> sessions=BridgeRuntime.get().sessions();status=Ui.text(this,sessions.isEmpty()?"未连接到任何设备。":"已连接的设备",16);status.setGravity(Gravity.CENTER);status.setTextColor(Ui.accent(this));LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-1,-2);sp.topMargin=Ui.dp(this,23);content.addView(status,sp);
         for(AdbSession session:sessions){LinearLayout card=Ui.col(this);card.addView(Ui.text(this,session.target(),17));TextView state=Ui.text(this,stateText(session.state())+(session.state()==AdbSession.State.CONNECTED?(session.isHostServer()?" · 外部ADB服务 "+session.serverEndpoint()+"（设备链路加密未验证）":session.target().startsWith("USB ")?" · USB":session.isEncrypted()?" · TLS加密":" · 明文TCP"):""),13);state.setTextColor(session.state()==AdbSession.State.CONNECTED?Ui.color(this,R.color.ui_success):Ui.color(this,R.color.ui_danger));card.addView(state);card.setOnClickListener(v->{if((session.state()==AdbSession.State.CONNECTED||connectionLost(session))&&BridgeRuntime.get().select(session)){showDevice(prefs.getInt("default_page",0));}else Ui.message(this,"设备未连接","请重新连接设备。");});card.setOnLongClickListener(v->{Ui.confirm(this,"断开设备",session.target(),()->{if(!BridgeRuntime.get().disconnect(session))Ui.message(this,"会话已改变","此前选择已失效，没有断开新的同名会话。");showConnections();});return true;});content.addView(card);content.addView(Ui.divider(this));}
+        if(resumed&&hasPendingAppearanceChange())BridgeRuntime.UI.post(this::refreshAppearance);
     }
     private static String stateText(AdbSession.State s){switch(s){case CONNECTED:return "已连接 · 点击进入";case AUTHENTICATING:return "等待目标设备授权";case CONNECTING:return "连接中";case FAILED:return "连接失败";default:return "已断开";}}
     private static String[] endpoint(String value){String v=value.trim().replace('：',':');if(v.isEmpty()||v.indexOf(' ')>=0||v.indexOf('/')>=0)throw new IllegalArgumentException("请输入有效地址");String host,port="5555";if(v.startsWith("[")){int at=v.indexOf(']');if(at<0)throw new IllegalArgumentException("IPv6地址需用[]括起");host=v.substring(1,at);if(at+1<v.length()){if(v.charAt(at+1)!=':')throw new IllegalArgumentException("地址无效");port=v.substring(at+2);}}else{int a=v.indexOf(':'),b=v.lastIndexOf(':');if(a>=0&&a==b){host=v.substring(0,a);port=v.substring(a+1);}else host=v;}int p=Integer.parseInt(port);if(host.isEmpty()||p<1||p>65535)throw new IllegalArgumentException("地址或端口无效");return new String[]{host,port};}
@@ -233,6 +277,7 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
         startModuleRead(entry);
         if(index==6){terminalExitRequested=false;sendTerminal(null);}
         restoreModuleScroll(entry);modulePager.requestFocus();
+        if(hasPendingAppearanceChange())BridgeRuntime.UI.post(this::refreshAppearance);
     }
     private void startModuleRead(ModulePage entry){
         if(page<0||modulePages[page]!=entry||!currentModule(viewSession,page,entry.token))return;
@@ -269,6 +314,10 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
     @Override public Object onRetainNonConfigurationInstance(){
         if(!deviceFrameCurrent())return null;TerminalRenderer.Output output=terminalOutput;if(output!=null)output.flush();Bundle values=new Bundle();
         values.putInt("page",page);values.putString("path",path);values.putStringArrayList("selected",new ArrayList<>(selected));values.putInt("sort",sortMode);
+        if(clipboardSession==viewSession&&clipboardBinding!=null){
+            values.putStringArrayList("clipboard",new ArrayList<>(clipboard));
+            values.putBoolean("cut",cut);
+        }
         values.putBoolean("appSystem",appSystem);values.putBoolean("appUser",appUser);values.putBoolean("appEnabled",appEnabled);values.putBoolean("appDisabled",appDisabled);values.putBoolean("quickPackages",quickPackages);values.putString("appSearch",appSearch);values.putInt("appSort",appSort);
         values.putString("command",command==null?restoredCommand:command.getText().toString());values.putStringArrayList("history",new ArrayList<>(commandHistory.subList(Math.max(0,commandHistory.size()-100),commandHistory.size())));
         ModuleScrollState[] scroll=new ModuleScrollState[TABS.length];for(int i=0;i<TABS.length;i++)if(modulePages[i]!=null)scroll[i]=modulePages[i].ready?ModuleScrollState.capture(modulePages[i].view):modulePages[i].scroll;else scroll[i]=restoredScroll[i];
@@ -277,6 +326,11 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
     private void restoreRotation(AdbSession session){
         RotationState saved=pendingRotation;pendingRotation=null;if(saved==null||saved.session!=session)return;Bundle values=saved.values;
         path=values.getString("path","/sdcard");ArrayList<String> selection=values.getStringArrayList("selected");if(selection!=null)selected.addAll(selection);sortMode=values.getInt("sort",0);
+        ArrayList<String> copied=values.getStringArrayList("clipboard");
+        if(copied!=null&&!copied.isEmpty()){
+            clipboard.addAll(copied);cut=values.getBoolean("cut");
+            clipboardSession=session;clipboardBinding=new SessionBinding<>(session,copied);
+        }
         appSystem=values.getBoolean("appSystem",true);appUser=values.getBoolean("appUser",true);appEnabled=values.getBoolean("appEnabled",true);appDisabled=values.getBoolean("appDisabled",true);quickPackages=values.getBoolean("quickPackages",false);appSearch=values.getString("appSearch","");appSort=values.getInt("appSort",0);
         restoredCommand=values.getString("command","");ArrayList<String> history=values.getStringArrayList("history");if(history!=null)commandHistory.addAll(history);restoredTerminalText=saved.transcript;System.arraycopy(saved.scroll,0,restoredScroll,0,TABS.length);
     }
@@ -487,7 +541,7 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
     private void clearTerminal(){TerminalRenderer.Output output=terminalOutput;if(output!=null)output.flush();terminalRenderer.clearKeepingLastLine();}
     private void sendTerminal(String cmd){final AdbSession target=BridgeRuntime.session();final int gen=generation;final int epoch=terminalEpoch;final TerminalRenderer renderer=terminalRenderer;TerminalRenderer.Output previous=terminalOutput;if(previous!=null)previous.flush();
         terminalTask=terminalExecutor.submit(()->{TerminalRenderer.Output output=null;try{InteractiveShell shell; synchronized(terminalLock){if(terminalEpoch!=epoch||generation!=gen||isDestroyed()||BridgeRuntime.session()!=target)return;shell=interactiveShell;output=terminalOutput;}
-            if(shell==null||shell.isClosed()||terminalTarget!=target){final Object token=new Object();TerminalRenderer.Output freshOutput=new TerminalRenderer.Output(BridgeRuntime.UI,()->!isDestroyed()&&generation==gen&&terminalEpoch==epoch&&BridgeRuntime.session()==target&&terminalRenderToken==token,renderer);output=freshOutput;
+            if(shell==null||shell.isClosed()||terminalTarget!=target){final Object token=new Object();TerminalRenderer.Output freshOutput=new TerminalRenderer.Output(BridgeRuntime.UI,()->!isDestroyed()&&generation==gen&&terminalEpoch==epoch&&BridgeRuntime.session()==target&&terminalRenderToken==token,renderer,this::refreshAppearance);output=freshOutput;
                 synchronized(terminalLock){if(terminalEpoch!=epoch||generation!=gen||isDestroyed()||BridgeRuntime.session()!=target)return;terminalRenderToken=token;terminalOutput=freshOutput;}
                 if(shell!=null&&!shell.isClosed())shell.close();InteractiveShell fresh=new InteractiveShell(target,freshOutput);
                 boolean stale;synchronized(terminalLock){stale=terminalEpoch!=epoch||generation!=gen||isDestroyed()||BridgeRuntime.session()!=target;if(!stale){interactiveShell=fresh;terminalTarget=target;shell=fresh;}}if(stale){fresh.close();return;}

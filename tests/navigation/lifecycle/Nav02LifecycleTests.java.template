@@ -16,6 +16,11 @@ public final class Nav02LifecycleTests extends Activity {
     private AdbSession viewSession,fileDataSession;
     private int fileDataGeneration;
     private boolean hidden,destroyed,finishing,resumed,retryTls;
+    private boolean renderedDark;
+    private String pendingUsbName;
+    private int pendingUsbGeneration;
+    private InteractiveShell interactiveShell;
+    private Future<?> terminalTask;
     private final Consumer<AdbSession> sessionLossListener=this::onSessionLost;
     private AdbSession pendingReconnect;
     private AlertDialog reconnectDialog;
@@ -55,7 +60,7 @@ public final class Nav02LifecycleTests extends Activity {
     public static void main(String[] args){
         lateInitialSuccess(false);lateInitialSuccess(true);lateInitialFailure(false);lateInitialFailure(true);
         supersededAttemptSameActivation();queuedCancellation();cancelButtonBeforeStart();cancelledReport();
-        invalidationGates();hiddenFilterInvalidation();reconnectLifecycle();reconnectActions();
+        invalidationGates();hiddenFilterInvalidation();reconnectLifecycle();reconnectActions();appearanceEligibility();
         System.out.println("NAV02 LIFECYCLE FRAGMENT TESTS: "+checks+" passed");
     }
     private static void lateInitialSuccess(boolean beforeNewSuccess){
@@ -157,6 +162,35 @@ public final class Nav02LifecycleTests extends Activity {
         check(f.refreshes==1&&f.modulePager.calls==0,"changed session takes full rebuild path");
         f=fixture(0);f.page=-1;f.modulePager=null;f.prefs.showHidden=true;f.onResume();check(f.hidden&&f.refreshes==0,"connection screen safely consumes setting change");
     }
+    private static void appearanceEligibility(){
+        Nav02LifecycleTests f=fixture(3);
+        f.systemDark=true;
+        check(f.hasPendingAppearanceChange()&&!f.canRecreateForAppearance(),"paused screen sees pending appearance but does not rebuild");
+        f.onResume();
+        f.focused=false;
+        check(!f.canRecreateForAppearance(),"external window prevents rebuild");
+        f.focused=true;
+        f.workScoped("transfer",scope->"complete",value->{});
+        check(!f.canRecreateForAppearance(),"transfer prevents rebuild");
+        BridgeRuntime.IO.runNext();BridgeRuntime.UI.take().run();
+        check(f.canRecreateForAppearance(),"completed task permits appearance change");
+        Dialog result=new Dialog();
+        f.ownDialog(result);result.show();
+        check(!f.canRecreateForAppearance(),"result dialog prevents rebuild");
+        result.dismiss();
+        f.pendingUsbName="USB fixture";f.pendingUsbGeneration=f.generation;
+        check(!f.canRecreateForAppearance(),"current USB permission request prevents rebuild");
+        f.generation++;
+        check(f.canRecreateForAppearance(),"expired USB request is ignored");
+        f.page=6;f.interactiveShell=new InteractiveShell();
+        check(!f.canRecreateForAppearance(),"theme change preserves a live terminal");
+        f.interactiveShell.closed=true;
+        check(f.canRecreateForAppearance(),"closed terminal permits appearance change");
+        f.renderedDark=true;
+        check(!f.hasPendingAppearanceChange(),"switching back to rendered mode clears pending appearance");
+        f.manualAppearanceChanged=true;
+        check(f.hasPendingAppearanceChange(),"manual preference change is detected even with the same colors");
+    }
     private static void reconnectLifecycle(){
         Nav02LifecycleTests f=fixture(3);
         AdbSession lost=BridgeRuntime.session();
@@ -200,7 +234,14 @@ public final class Nav02LifecycleTests extends Activity {
         check(BridgeRuntime.session()==replacement&&f.retry==null,"stale confirmation cannot retry or remove a newer session");
     }
 }
-class Activity {protected void onResume(){}protected void onPause(){}}
+class Activity {
+    boolean focused=true, systemDark, manualAppearanceChanged;
+    protected void onResume(){}protected void onPause(){}
+    boolean hasWindowFocus(){return focused;}
+    boolean canRecreateForAppearance(){return true;}
+    boolean hasPendingAppearanceChange(){return manualAppearanceChanged;}
+}
+class InteractiveShell {boolean closed;boolean isClosed(){return closed;}}
 class LinearLayout {}
 class ModuleScrollState {}
 class AdbSession {
@@ -244,7 +285,7 @@ class ProgressDialog extends Dialog {
     void cancelButton(){cancel.onClick(this,-2);dismiss();}
 }
 class Toast {static final int LENGTH_LONG=1;static Toast makeText(Object owner,String message,int length){return new Toast();}void show(){}}
-class Ui {static final List<String> messages=new ArrayList<>();static void message(Object owner,String title,String text){messages.add(title+":"+text);}}
+class Ui {static final List<String> messages=new ArrayList<>();static void message(Object owner,String title,String text){messages.add(title+":"+text);}static boolean dark(Activity activity){return activity.systemDark;}}
 class ManualExecutor extends AbstractExecutorService {
     final Deque<Runnable> queue=new ArrayDeque<>();boolean stopped;
     public void execute(Runnable runnable){queue.addLast(runnable);}void runNext(){queue.removeFirst().run();}void runAll(){while(!queue.isEmpty())runNext();}

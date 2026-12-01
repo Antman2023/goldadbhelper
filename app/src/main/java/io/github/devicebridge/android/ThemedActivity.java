@@ -9,6 +9,7 @@ abstract class ThemedActivity extends Activity {
     static final int FOLLOW_SYSTEM = 0, LIGHT = 1, DARK = 2;
     private static final String APPEARANCE = "appearance";
     private int appliedAppearance;
+    private boolean recreatingForAppearance;
 
     static int appearance(Context context) {
         int saved = context.getSharedPreferences("settings", MODE_PRIVATE)
@@ -19,7 +20,7 @@ abstract class ThemedActivity extends Activity {
     void selectAppearance(int choice) {
         if (choice == appearance(this)) return;
         getSharedPreferences("settings", MODE_PRIVATE).edit().putInt(APPEARANCE, choice).apply();
-        recreate();
+        refreshAppearance();
     }
 
     @Override protected void attachBaseContext(Context base) {
@@ -36,8 +37,17 @@ abstract class ThemedActivity extends Activity {
 
     @Override protected void onPostResume() {
         super.onPostResume();
-        if (appliedAppearance != appearance(this) && !isFinishing() && canRecreateForAppearance()) recreate();
+        refreshAppearance();
     }
+
+    final void refreshAppearance() {
+        if (recreatingForAppearance || isFinishing() || isDestroyed()
+                || !hasPendingAppearanceChange() || !canRecreateForAppearance()) return;
+        recreatingForAppearance = true;
+        recreate();
+    }
+
+    boolean hasPendingAppearanceChange() { return appliedAppearance != appearance(this); }
 
     boolean canRecreateForAppearance() { return true; }
 }
