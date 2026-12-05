@@ -1,4 +1,5 @@
 <resources>
   <item type="id" name="connection_address" />
   <item type="id" name="connection_scroll" />
+  <item type="id" name="remote_settings_scroll" />
 </resources>

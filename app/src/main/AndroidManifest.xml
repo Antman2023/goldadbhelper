@@ -12,7 +12,7 @@
     <activity android:name="io.github.devicebridge.android.MainActivity" android:configChanges="uiMode" android:exported="true" android:windowSoftInputMode="adjustResize">
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity>
-    <activity android:name="io.github.devicebridge.android.ScreenActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="false"/>
+    <activity android:name="io.github.devicebridge.android.ScreenActivity" android:configChanges="orientation|screenSize|keyboardHidden|uiMode" android:exported="false"/>
     <activity android:name="io.github.devicebridge.android.FastbootActivity" android:configChanges="orientation|screenSize|keyboardHidden|uiMode" android:exported="false" android:windowSoftInputMode="adjustResize"/>
     <activity android:name="io.github.devicebridge.android.SettingsActivity" android:exported="false"/>
     <activity android:name="io.github.devicebridge.android.LocalFilesActivity" android:exported="false"/>

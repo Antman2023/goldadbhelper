@@ -4,11 +4,14 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
-import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.content.res.Resources;
+import android.content.res.TypedArray;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 
 import android.graphics.SurfaceTexture;
@@ -34,7 +37,9 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
     private TextureView texture;
     private ImageView screenshot;
     private TextView status;
-    private LinearLayout bottomNav;
+    private RemoteSettingsView settings;
+    private final List<Runnable> chromeAppearance = new ArrayList<>();
+    private boolean renderedDark, statusError;
     private Surface surface;
     private SurfaceTexture activeTexture;
     private Bitmap shownBitmap;
@@ -48,6 +53,7 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        renderedDark = Ui.dark(this);
         setTitle("远程控制");
         prefs = getSharedPreferences(RemoteSettingsView.PREFERENCES, MODE_PRIVATE);
         readSettings();
@@ -68,20 +74,67 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
             if (saved == null && getIntent().getBooleanExtra(RemoteSettingsView.CONNECT_IMMEDIATELY, false)) connect();
         }
     }
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        boolean dark = Ui.dark(this);
+        if (renderedDark == dark) return;
+        renderedDark = dark;
+
+        // Keep the existing view hierarchy attached to the video surface.
+        Resources.Theme theme = getResources().newTheme();
+        theme.applyStyle(R.style.AppTheme, true);
+        getTheme().setTo(theme);
+        Compatibility.systemBarColors(getWindow(), Ui.color(this, R.color.ui_status_bar),
+                Ui.color(this, R.color.ui_navigation_bar), getResources().getBoolean(R.bool.ui_light_status_bar));
+        if (root != null) updateChromeAppearance();
+        if (settings != null) settings.applyAppearance();
+    }
+
+    @Override boolean canRecreateForAppearance() {
+        return !viewing && !exporting && exportPng == null;
+    }
+
+    private void updateChromeAppearance() {
+        root.setBackgroundColor(Ui.page(this));
+        for (Runnable restyle : chromeAppearance) restyle.run();
+        updateStatusColor();
+    }
+
+    private void updateStatusColor() {
+        if (status != null) status.setTextColor(statusError ? Ui.color(this, R.color.ui_danger) : Ui.muted(this));
+    }
+
     private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private TextView label(String text, int sp) {
         TextView v = new TextView(this); v.setText(text); v.setTextSize(sp); v.setTextColor(Ui.ink(this)); v.setPadding(dp(12), dp(8), dp(12), dp(8)); return v;
     }
     private Button button(String text, Runnable action) {
-        Button b = new Button(this); b.setText(text); b.setAllCaps(false); b.setOnClickListener(v -> action.run()); return b;
+        Button b = new Button(this); b.setText(text); b.setAllCaps(false); b.setOnClickListener(v -> action.run());
+        chromeAppearance.add(() -> {
+            b.setTextColor(Ui.ink(this));
+            TypedArray style = obtainStyledAttributes(null, new int[]{android.R.attr.background},
+                    android.R.attr.buttonStyle, 0);
+            Drawable background;
+            try { background = style.getDrawable(0); } finally { style.recycle(); }
+            if (background != null) {
+                int start = b.getPaddingStart(), end = b.getPaddingEnd();
+                int top = b.getPaddingTop(), bottom = b.getPaddingBottom();
+                b.setBackground(background);
+                b.setPaddingRelative(start, top, end, bottom);
+            }
+        });
+        return b;
     }
     private LinearLayout column() { LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); return l; }
     private CheckBox check(String title, boolean selected) { CheckBox c = new CheckBox(this); c.setText(title); c.setChecked(selected); c.setPadding(dp(12), dp(8), dp(12), dp(8)); return c; }
     private void showSettings() {
         viewing = false;
         releasePointers(); frameWidth = frameHeight = 0;
+        exporting = false;
         if (controller != null) controller.stop();
         disposeSurface(); root.removeAllViews(); applyFullscreen(false);
+        chromeAppearance.clear();
+        status = null;
         LinearLayout outer = column(); root.addView(outer, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout toolbar = toolbar("远程控制", this::settingsNavigation, true);
         toolbar.addView(toolbarIcon(1, "帮助", this::help), new LinearLayout.LayoutParams(dp(48), dp(48)));
@@ -90,7 +143,11 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         toolbar.addView(overflow, new LinearLayout.LayoutParams(dp(40), dp(48)));
         outer.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(56)));
 
-        outer.addView(new RemoteSettingsView(this, this::connect), new LinearLayout.LayoutParams(-1, 0, 1));
+        settings = new RemoteSettingsView(this, this::connect);
+        settings.setId(R.id.remote_settings_scroll);
+        outer.addView(settings, new LinearLayout.LayoutParams(-1, 0, 1));
+        updateChromeAppearance();
+        if (resumed) refreshAppearance();
     }
     private GradientDrawable rounded(int color, int radius) {
         GradientDrawable background = new GradientDrawable(); background.setColor(color); background.setCornerRadius(dp(radius)); return background;
@@ -123,9 +180,13 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
     private void provenance() { RemoteSettingsView.showProvenance(this); }
     private LinearLayout toolbar(String title, Runnable back) { return toolbar(title, back, false); }
     private LinearLayout toolbar(String title, Runnable back, boolean navigation) {
-        LinearLayout bar = new LinearLayout(this); bar.setGravity(Gravity.CENTER_VERTICAL); bar.setBackgroundColor(Ui.page(this));
+        LinearLayout bar = new LinearLayout(this); bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.addView(toolbarIcon(navigation ? 0 : 3, navigation ? "导航" : "返回", back), new LinearLayout.LayoutParams(dp(56), dp(56)));
-        TextView name = new TextView(this); name.setText(title); name.setTextSize(20); name.setTextColor(Ui.ink(this)); name.setGravity(Gravity.CENTER_VERTICAL); name.setPadding(dp(16), 0, 0, 0);
+        TextView name = new TextView(this); name.setText(title); name.setTextSize(20); name.setGravity(Gravity.CENTER_VERTICAL); name.setPadding(dp(16), 0, 0, 0);
+        chromeAppearance.add(() -> {
+            bar.setBackgroundColor(Ui.page(this));
+            name.setTextColor(Ui.ink(this));
+        });
         bar.addView(name, new LinearLayout.LayoutParams(0, dp(56), 1)); return bar;
     }
     private View toolbarIcon(int kind, String description, Runnable action) {
@@ -145,14 +206,20 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
             }
         };
         icon.setContentDescription(description); icon.setFocusable(true);
-        icon.setBackground(Compatibility.ripple(Ui.rippleColor(this), null, rounded(Ui.surface(this), 24)));
+        chromeAppearance.add(() -> {
+            icon.setBackground(Compatibility.ripple(Ui.rippleColor(this), null, rounded(Ui.surface(this), 24)));
+            icon.invalidate();
+        });
         icon.setOnClickListener(v -> action.run()); return icon;
     }
     private void showScreen() {
         viewing = true; firstFrame = false; frameWidth = frameHeight = 0; root.removeAllViews();
+        chromeAppearance.clear();
+        settings = null;
+        statusError = false;
         LinearLayout screen = column(); root.addView(screen, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout bar = toolbar("远程控制", this::confirmExit); bar.addView(toolbarIcon(2, "更多选项", this::sessionMenu), new LinearLayout.LayoutParams(dp(48), dp(48))); screen.addView(bar);
-        status = label("正在准备显示区域…", 12); status.setTextColor(Ui.muted(this)); screen.addView(status);
+        status = label("正在准备显示区域…", 12); screen.addView(status);
         picture = new FrameLayout(this); picture.setBackgroundColor(Color.BLACK); screen.addView(picture, new LinearLayout.LayoutParams(-1, 0, 1));
         texture = new TextureView(this); texture.setSurfaceTextureListener(this); picture.addView(texture, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         screenshot = new ImageView(this); screenshot.setScaleType(options.stretch ? ImageView.ScaleType.FIT_XY : ImageView.ScaleType.FIT_CENTER);
@@ -161,11 +228,15 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         View touches = new View(this); touches.setContentDescription("目标屏幕触控区域"); touches.setOnTouchListener(this::touch);
         picture.addView(touches, new FrameLayout.LayoutParams(-1, -1));
         picture.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> resizeVideo());
-        bottomNav = navigation();
+        LinearLayout bottomNav = navigation();
         if (navigationIndex == 0) screen.addView(bottomNav);
         else if (navigationIndex == 1) {
-            FrameLayout floating = new FrameLayout(this); floating.setBackgroundColor(Ui.color(this,R.color.ui_floating_surface));
+            FrameLayout floating = new FrameLayout(this);
             LinearLayout row = new LinearLayout(this); TextView handle = label("⋮⋮", 20); row.addView(handle); row.addView(bottomNav); floating.addView(row);
+            chromeAppearance.add(() -> {
+                floating.setBackgroundColor(Ui.color(this, R.color.ui_floating_surface));
+                handle.setTextColor(Ui.ink(this));
+            });
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL); lp.bottomMargin = dp(20); picture.addView(floating, lp);
             FrameLayout viewport = picture;
             viewport.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) ->
@@ -181,6 +252,7 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
                 }
             });
         }
+        updateChromeAppearance();
         applyFullscreen(fullScreen); applyOrientation();
         if (options.compatibility) startIfReady();
     }
@@ -189,7 +261,8 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         floating.setY(Math.max(0, Math.min(viewport.getHeight() - floating.getHeight(), y)));
     }
     private LinearLayout navigation() {
-        LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.CENTER); row.setBackgroundColor(Ui.raised(this));
+        LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.CENTER);
+        chromeAppearance.add(() -> row.setBackgroundColor(Ui.raised(this)));
         row.addView(button("返回", () -> controller.key(4))); row.addView(button("主页", () -> controller.key(3))); row.addView(button("最近", () -> controller.key(187))); return row;
     }
     private void sessionMenu() {
@@ -297,14 +370,21 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         if (!resumed || !viewing || controller == null || controller.running()) return;
         if (!options.compatibility && (surface == null || !surface.isValid())) return;
         frameWidth = frameHeight = 0; firstFrame = false;
-        if (status != null) status.setTextColor(Ui.muted(this));
+        statusError = false;
+        updateStatusColor();
         if (screenshot != null) screenshot.setImageDrawable(null);
         if (shownBitmap != null) { shownBitmap.recycle(); shownBitmap = null; }
         try { controller.start(options, surface); } catch (RuntimeException e) { onError(e.getMessage()); }
     }
-    @Override public void onStatus(String text) { if (status != null) status.setText(text); }
+    @Override public void onStatus(String text) {
+        statusError = false;
+        if (status != null) status.setText(text);
+        updateStatusColor();
+    }
     @Override public void onError(String error) {
-        if (status != null) { status.setText("错误：" + error); status.setTextColor(Ui.color(this,R.color.ui_danger)); }
+        statusError = true;
+        if (status != null) status.setText("错误：" + error);
+        updateStatusColor();
         Toast.makeText(this, error == null ? "远控失败" : error, Toast.LENGTH_LONG).show();
     }
     @Override public void onFrame(Bitmap bitmap, int width, int height) {

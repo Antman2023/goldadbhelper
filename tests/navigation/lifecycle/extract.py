@@ -4,10 +4,13 @@ This is source-fragment regression coverage, not Android Activity/runtime verifi
 """
 from pathlib import Path
 import sys
+from xml.etree import ElementTree
 root = Path(__file__).resolve().parents[3]
-source = (root / 'app/src/main/java/io/github/devicebridge/android/MainActivity.java').read_text()
+android_source = root / 'app/src/main'
+android_ui = android_source / 'java/io/github/devicebridge/android'
+main_activity = (android_ui / 'MainActivity.java').read_text()
 
-def block(marker):
+def block(source, marker):
     start = source.index(marker)
     opened = source.index('{', start)
     depth, state, escaped = 0, 'code', False
@@ -34,8 +37,8 @@ def block(marker):
         i += 1
     raise ValueError('Unclosed source block: ' + marker)
 
-assert 'if(page>=0)cancelScopedWork();' in block('private void disposeModules()')
-assert 'cancelScopedWork();' in block('@Override protected void onDestroy()')
+assert 'if(page>=0)cancelScopedWork();' in block(main_activity, 'private void disposeModules()')
+assert 'cancelScopedWork();' in block(main_activity, '@Override protected void onDestroy()')
 markers = ['private static final class ModulePage', 'private void invalidateFileModule()',
            'private interface ScopedJob<T>', 'private void cancelScopedWork()',
            'private void finishScopedWork(', 'private <T> void workScoped(',
@@ -46,5 +49,19 @@ markers = ['private static final class ModulePage', 'private void invalidateFile
 template = (root / 'tests/navigation/lifecycle/Nav02LifecycleTests.java.template').read_text()
 assert template.count('/* PRODUCTION_FRAGMENTS */') == 1
 out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
-(out / 'Nav02LifecycleTests.java').write_text(template.replace('/* PRODUCTION_FRAGMENTS */', '\n'.join(block(m) for m in markers)))
+(out / 'Nav02LifecycleTests.java').write_text(template.replace('/* PRODUCTION_FRAGMENTS */', '\n'.join(block(main_activity, m) for m in markers)))
 print('Extracted unchanged MainActivity lifecycle blocks; dispose/destroy call-site contracts verified.')
+
+screen = (android_ui / 'ScreenActivity.java').read_text()
+settings = (android_ui / 'RemoteSettingsView.java').read_text()
+android = '{http://schemas.android.com/apk/res/android}'
+manifest = ElementTree.parse(android_source / 'AndroidManifest.xml')
+activity = next(node for node in manifest.findall('./application/activity')
+                if node.get(android + 'name') == 'io.github.devicebridge.android.ScreenActivity')
+assert 'uiMode' in activity.attrib[android + 'configChanges'].split('|'), 'Remote activity must handle theme changes'
+screen_markers = ['@Override public void onConfigurationChanged(', '@Override boolean canRecreateForAppearance()',
+                  'private void updateChromeAppearance()', 'private void updateStatusColor()']
+template = (root / 'tests/navigation/lifecycle/ScreenAppearanceTests.java.template').read_text()
+template = template.replace('/* SCREEN_FRAGMENTS */', '\n'.join(block(screen, marker) for marker in screen_markers))
+template = template.replace('/* SETTINGS_FRAGMENT */', block(settings, 'void applyAppearance()'))
+(out / 'ScreenAppearanceTests.java').write_text(template)

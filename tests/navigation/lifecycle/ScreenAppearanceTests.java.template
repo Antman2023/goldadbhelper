@@ -1,0 +1,180 @@
+package io.github.devicebridge.android;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** Runs the actual appearance callbacks against in-memory views and configuration. */
+public final class ScreenAppearanceTests extends ScreenAppearanceActivity {
+    private final List<Runnable> chromeAppearance = new ArrayList<>();
+    private View root = new View();
+    private View status = new View();
+    private RemoteSettingsView settings;
+    private boolean renderedDark, statusError, viewing, exporting;
+    private byte[] exportPng;
+    private Object controller = new Object(), texture = new Object(), surface = new Object();
+    private Object shownBitmap = new Object(), pointers = new Object();
+
+    /* SCREEN_FRAGMENTS */
+
+    public static void main(String[] args) {
+        activeScreen();
+        settingsAndPinnedMode();
+        manualRecreation();
+        System.out.println("REMOTE APPEARANCE FRAGMENT TESTS: " + checks + " passed");
+    }
+
+    private static void activeScreen() {
+        ScreenAppearanceTests f = new ScreenAppearanceTests();
+        f.viewing = true;
+        f.window.fullScreen = true;
+        f.statusError = true;
+        f.status.text = "当前错误";
+        f.exportPng = new byte[]{1, 2, 3};
+        View floating = new View();
+        floating.x = 47;
+        floating.y = 61;
+        f.chromeAppearance.add(() -> floating.setBackgroundColor(Ui.page(f)));
+        Object root = f.root, controller = f.controller, texture = f.texture, surface = f.surface;
+        Object bitmap = f.shownBitmap, pointers = f.pointers;
+        byte[] export = f.exportPng;
+
+        f.onConfigurationChanged(new Configuration(true));
+        check(f.theme.dark && f.window.status == 101 && f.window.navigation == 102 && !f.window.lightStatus,
+                "dark mode applies the matching theme and system bar appearance");
+        check(f.root.color == 110 && floating.color == 110 && f.status.color == 103,
+                "root, floating controls and error status use live palette");
+        check(f.window.fullScreen && f.viewing && floating.x == 47 && floating.y == 61
+                && "当前错误".equals(f.status.text), "fullscreen, floating position and status text are preserved");
+        f.onConfigurationChanged(new Configuration(false));
+        check(!f.theme.dark && f.window.lightStatus && f.root.color == 10 && floating.color == 10
+                && f.status.color == 3, "switching back restores the light palette");
+        check(f.root == root && f.controller == controller && f.texture == texture && f.surface == surface
+                && f.shownBitmap == bitmap && f.pointers == pointers && f.exportPng == export,
+                "retains view tree, decoder surface, controller, snapshot, gesture state and pending export");
+        check(f.recreations == 0, "no Activity recreation for system appearance");
+    }
+
+    private static void settingsAndPinnedMode() {
+        ScreenAppearanceTests f = new ScreenAppearanceTests();
+        RemoteSettingsView settings = new RemoteSettingsView(f);
+        f.settings = settings;
+        settings.scrollY = 187;
+        settings.selection = 2;
+        View selectedValue = new View();
+        settings.appearanceUpdates.add(() -> selectedValue.setTextColor(Ui.muted(f)));
+        f.onConfigurationChanged(new Configuration(true));
+        check(settings == f.settings && settings.scrollY == 187 && settings.selection == 2
+                && settings.color == 110 && selectedValue.color == 104,
+                "settings recolor in place with same selection and scroll position");
+        f.onConfigurationChanged(new Configuration(true));
+        check(f.themeUpdates == 1, "unchanged configuration avoids a second restyle");
+        f.pinnedDark = true;
+        f.onConfigurationChanged(new Configuration(false));
+        check(f.themeUpdates == 1 && f.theme.dark, "manual appearance overrides the system");
+
+        ScreenAppearanceTests noDevice = new ScreenAppearanceTests();
+        noDevice.root = null;
+        noDevice.status = null;
+        noDevice.onConfigurationChanged(new Configuration(true));
+        check(noDevice.theme.dark && noDevice.recreations == 0, "theme update is safe when no device view was created");
+    }
+
+    private static void manualRecreation() {
+        ScreenAppearanceTests f = new ScreenAppearanceTests();
+        f.viewing = true;
+        check(!f.canRecreateForAppearance(), "a manual preference does not interrupt a viewing screen");
+        f.viewing = false;
+        f.exporting = true;
+        check(!f.canRecreateForAppearance(), "in-flight capture defers manual recreation");
+        f.exporting = false;
+        f.exportPng = new byte[]{1};
+        check(!f.canRecreateForAppearance(), "pending screenshot picker defers manual recreation");
+        f.exportPng = null;
+        check(f.canRecreateForAppearance(), "manual choice can apply on the idle settings screen");
+    }
+
+    private static int checks;
+    private static void check(boolean ok, String scenario) {
+        if (!ok) throw new AssertionError(scenario);
+        checks++;
+    }
+}
+
+class ScreenAppearanceActivity {
+    boolean systemDark;
+    Boolean pinnedDark;
+    int recreations, themeUpdates;
+    final Resources resources = new Resources(this);
+    final Resources.Theme theme = new Resources.Theme(false) {
+        @Override void setTo(Resources.Theme other) { super.setTo(other); themeUpdates++; }
+    };
+    final Window window = new Window();
+    public void onConfigurationChanged(Configuration configuration) { systemDark = configuration.dark; }
+    boolean canRecreateForAppearance() { return true; }
+    void recreate() { recreations++; }
+    Resources getResources() { return resources; }
+    Resources.Theme getTheme() { return theme; }
+    Window getWindow() { return window; }
+}
+
+final class Configuration {
+    final boolean dark;
+    Configuration(boolean dark) { this.dark = dark; }
+}
+
+final class Resources {
+    private final ScreenAppearanceActivity activity;
+    Resources(ScreenAppearanceActivity activity) { this.activity = activity; }
+    Theme newTheme() { return new Theme(Ui.dark(activity)); }
+    boolean getBoolean(int id) { return !Ui.dark(activity); }
+    static class Theme {
+        boolean dark;
+        Theme(boolean dark) { this.dark = dark; }
+        void applyStyle(int id, boolean force) {}
+        void setTo(Theme other) { dark = other.dark; }
+    }
+}
+
+final class Window {
+    int status, navigation;
+    boolean lightStatus, fullScreen;
+}
+
+final class Compatibility {
+    static void systemBarColors(Window window, int status, int navigation, boolean lightStatus) {
+        window.status = status;
+        window.navigation = navigation;
+        window.lightStatus = lightStatus;
+    }
+}
+
+final class R {
+    static final class style { static final int AppTheme = 1; }
+    static final class color { static final int ui_status_bar = 1, ui_navigation_bar = 2, ui_danger = 3; }
+    static final class bool { static final int ui_light_status_bar = 1; }
+}
+
+final class Ui {
+    static boolean dark(ScreenAppearanceActivity activity) {
+        return activity.pinnedDark == null ? activity.systemDark : activity.pinnedDark;
+    }
+    static int color(ScreenAppearanceActivity activity, int role) { return (dark(activity) ? 100 : 0) + role; }
+    static int muted(ScreenAppearanceActivity activity) { return color(activity, 4); }
+    static int page(ScreenAppearanceActivity activity) { return color(activity, 10); }
+}
+
+class View {
+    int color, x, y;
+    String text;
+    void setBackgroundColor(int color) { this.color = color; }
+    void setTextColor(int color) { this.color = color; }
+}
+
+final class RemoteSettingsView extends View {
+    final ScreenAppearanceActivity activity;
+    final List<Runnable> appearanceUpdates = new ArrayList<>();
+    int scrollY, selection;
+    RemoteSettingsView(ScreenAppearanceActivity activity) { this.activity = activity; }
+
+    /* SETTINGS_FRAGMENT */
+}

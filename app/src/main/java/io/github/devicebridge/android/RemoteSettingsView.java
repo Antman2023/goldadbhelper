@@ -4,11 +4,14 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.content.res.TypedArray;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.IntConsumer;
 
 /** Shared, local-only remote settings. A session starts only through the supplied connect action. */
@@ -20,12 +23,15 @@ public final class RemoteSettingsView extends ScrollView {
     private static final String[] RATES = {"12Mbps", "8Mbps", "6Mbps", "4Mbps", "2Mbps", "1Mbps"};
     private final Activity activity;
     private final SharedPreferences prefs;
+    private final List<Runnable> appearanceUpdates = new ArrayList<>();
 
     public RemoteSettingsView(Activity activity, Runnable onConnect) {
         super(activity); this.activity = activity; prefs = activity.getSharedPreferences(PREFERENCES, Activity.MODE_PRIVATE);
-        setBackgroundColor(Ui.page(activity)); setClipToPadding(false); setFillViewport(true);
+        setClipToPadding(false); setFillViewport(true);
         LinearLayout body = column(); body.setPadding(dp(12), dp(32), dp(12), dp(24)); addView(body);
-        LinearLayout card = column(); card.setBackground(rounded(Ui.surface(getContext()), 6)); Compatibility.elevation(card,dp(4)); Compatibility.clipToOutline(card,true);
+        LinearLayout card = column();
+        appearanceUpdates.add(() -> card.setBackground(rounded(Ui.surface(activity), 6)));
+        Compatibility.elevation(card,dp(4)); Compatibility.clipToOutline(card,true);
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1, -2); cardParams.setMargins(dp(2), 0, dp(2), 0);
         body.addView(card, cardParams);
         settingChoice(card, "分辨率", RESOLUTIONS, bounded(prefs.getInt("resolution", 0), 5),
@@ -54,10 +60,23 @@ public final class RemoteSettingsView extends ScrollView {
         });
         modeUi.run();
         Button connect = new Button(activity); connect.setText("连接"); connect.setAllCaps(false); connect.setOnClickListener(v -> onConnect.run());
-        connect.setTextColor(Ui.color(activity,R.color.ui_on_accent)); connect.setTextSize(14); connect.setPadding(0, 0, 0, 0); connect.setMinHeight(0); connect.setMinimumHeight(0);
-        connect.setBackground(Compatibility.ripple(0x33ffffff, rounded(Ui.accent(activity), 4), null)); Compatibility.elevation(connect,dp(2));
+        connect.setTextSize(14); connect.setMinHeight(0); connect.setMinimumHeight(0);
+        appearanceUpdates.add(() -> {
+            int foreground = Ui.color(activity, R.color.ui_on_accent);
+            connect.setTextColor(foreground);
+            connect.setBackground(Compatibility.ripple((foreground & 0xffffff) | 0x33000000,
+                    rounded(Ui.accent(activity), 4), null));
+            connect.setPadding(0, 0, 0, 0);
+        });
+        Compatibility.elevation(connect,dp(2));
         LinearLayout.LayoutParams connectParams = new LinearLayout.LayoutParams(-1, dp(48)); connectParams.topMargin = dp(26);
         body.addView(connect, connectParams);
+        applyAppearance();
+    }
+
+    void applyAppearance() {
+        setBackgroundColor(Ui.page(activity));
+        for (Runnable update : appearanceUpdates) update.run();
     }
     private static int bounded(int value, int max) { return Math.max(0, Math.min(max, value)); }
     private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
@@ -69,19 +88,24 @@ public final class RemoteSettingsView extends ScrollView {
         // The measured reference rows are 69.5dp, including their dividers.
         if (card.getChildCount() > 0) {
             FrameLayout previous = (FrameLayout) card.getChildAt(card.getChildCount() - 1);
-            View divider = new View(activity); divider.setBackgroundColor(Ui.line(activity));
+            View divider = new View(activity);
+            appearanceUpdates.add(() -> divider.setBackgroundColor(Ui.line(activity)));
             previous.addView(divider, new FrameLayout.LayoutParams(-1, dp(1), Gravity.BOTTOM));
         }
         FrameLayout frame = new FrameLayout(activity); card.addView(frame, new LinearLayout.LayoutParams(-1, dp(69.5f)));
         LinearLayout row = new LinearLayout(activity); row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(dp(16), 0, dp(8), 0);
-        row.setBackground(Compatibility.ripple(Ui.rippleColor(activity), null, rounded(Ui.surface(activity), 0)));
-        TextView name = new TextView(activity); name.setText(title); name.setTextColor(Ui.ink(activity)); name.setTextSize(16);
+        TextView name = new TextView(activity); name.setText(title); name.setTextSize(16);
+        appearanceUpdates.add(() -> {
+            row.setBackground(Compatibility.ripple(Ui.rippleColor(activity), null, rounded(Ui.surface(activity), 0)));
+            name.setTextColor(Ui.ink(activity));
+        });
         row.addView(name, new LinearLayout.LayoutParams(-2, -2));
         frame.addView(row, new FrameLayout.LayoutParams(-1, -1)); return row;
     }
     private View settingChoice(LinearLayout card, String title, String[] choices, int selected, IntConsumer changed) {
         LinearLayout row = settingRow(card, title);
-        TextView value = new TextView(activity); value.setText(choices[selected]); value.setTextSize(14); value.setTextColor(Ui.muted(activity));
+        TextView value = new TextView(activity); value.setText(choices[selected]); value.setTextSize(14);
+        appearanceUpdates.add(() -> value.setTextColor(Ui.muted(activity)));
         value.setGravity(Gravity.END | Gravity.CENTER_VERTICAL); value.setPadding(dp(16), 0, dp(16), 0);
         row.addView(value, new LinearLayout.LayoutParams(0, -1, 1));
         int[] selection = {selected}; row.setFocusable(true);
@@ -92,9 +116,19 @@ public final class RemoteSettingsView extends ScrollView {
     private CheckBox settingToggle(LinearLayout card, String title, boolean selected, CompoundButton.OnCheckedChangeListener changed) {
         LinearLayout row = settingRow(card, title); row.addView(new View(activity), new LinearLayout.LayoutParams(0, 0, 1));
         CheckBox field = new CheckBox(activity); field.setContentDescription(title); field.setChecked(selected); field.setPadding(0, 0, 0, 0);
-        Compatibility.buttonTint(field,new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}}, new int[]{Ui.accent(activity), Ui.muted(activity)}));
+        appearanceUpdates.add(() -> applyCheckboxAppearance(field));
         row.addView(field, new LinearLayout.LayoutParams(dp(48), dp(48)));
         field.setOnCheckedChangeListener(changed); row.setOnClickListener(v -> field.setChecked(!field.isChecked())); return field;
+    }
+
+    private void applyCheckboxAppearance(CheckBox field) {
+        TypedArray style = activity.obtainStyledAttributes(null, new int[]{android.R.attr.button},
+                android.R.attr.checkboxStyle, 0);
+        Drawable button;
+        try { button = style.getDrawable(0); } finally { style.recycle(); }
+        if (button != null) field.setButtonDrawable(button);
+        Compatibility.buttonTint(field, new ColorStateList(
+                new int[][]{{android.R.attr.state_checked}, {}}, new int[]{Ui.accent(activity), Ui.muted(activity)}));
     }
     public static void showAdvanced(Activity activity) {
         SharedPreferences prefs = activity.getSharedPreferences(PREFERENCES, Activity.MODE_PRIVATE);
