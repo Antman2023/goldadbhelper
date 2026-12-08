@@ -60,7 +60,8 @@ activity = next(node for node in manifest.findall('./application/activity')
                 if node.get(android + 'name') == 'io.github.devicebridge.android.ScreenActivity')
 assert 'uiMode' in activity.attrib[android + 'configChanges'].split('|'), 'Remote activity must handle theme changes'
 screen_markers = ['@Override public void onConfigurationChanged(', '@Override boolean canRecreateForAppearance()',
-                  'private void updateChromeAppearance()', 'private void updateStatusColor()']
+                  'private void updateChromeAppearance()', 'private void updateStatusColor()',
+                  'private boolean screenshotBusy()', 'private void updateScreenshotAction()']
 template = (root / 'tests/navigation/lifecycle/ScreenAppearanceTests.java.template').read_text()
 template = template.replace('/* SCREEN_FRAGMENTS */', '\n'.join(block(screen, marker) for marker in screen_markers))
 template = template.replace('/* SETTINGS_FRAGMENT */', block(settings, 'void applyAppearance()'))

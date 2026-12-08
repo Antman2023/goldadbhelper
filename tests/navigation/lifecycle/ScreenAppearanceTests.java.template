@@ -8,8 +8,9 @@ public final class ScreenAppearanceTests extends ScreenAppearanceActivity {
     private final List<Runnable> chromeAppearance = new ArrayList<>();
     private View root = new View();
     private View status = new View();
+    private View screenshotAction;
     private RemoteSettingsView settings;
-    private boolean renderedDark, statusError, viewing, exporting;
+    private boolean renderedDark, statusError, viewing, exporting, savingScreenshot;
     private byte[] exportPng;
     private Object controller = new Object(), texture = new Object(), surface = new Object();
     private Object shownBitmap = new Object(), pointers = new Object();
@@ -20,6 +21,7 @@ public final class ScreenAppearanceTests extends ScreenAppearanceActivity {
         activeScreen();
         settingsAndPinnedMode();
         manualRecreation();
+        screenshotActionWhileBusy();
         System.out.println("REMOTE APPEARANCE FRAGMENT TESTS: " + checks + " passed");
     }
 
@@ -94,6 +96,29 @@ public final class ScreenAppearanceTests extends ScreenAppearanceActivity {
     }
 
     private static int checks;
+
+    private static void screenshotActionWhileBusy() {
+        ScreenAppearanceTests f = new ScreenAppearanceTests();
+        f.updateScreenshotAction();
+        f.screenshotAction = new View();
+        f.exporting = true;
+        f.updateScreenshotAction();
+        check(!f.screenshotAction.enabled, "screenshot shortcut is disabled while fetching PNG");
+        f.exporting = false;
+        f.exportPng = new byte[]{1};
+        f.updateScreenshotAction();
+        check(!f.screenshotAction.enabled, "screenshot shortcut stays disabled with a pending document picker");
+        f.exportPng = null;
+        f.savingScreenshot = true;
+        f.updateScreenshotAction();
+        check(!f.screenshotAction.enabled && f.screenshotAction.alpha < 1f
+                && "正在处理截图".equals(f.screenshotAction.description), "write phase keeps busy appearance and accessible label");
+        f.savingScreenshot = false;
+        f.updateScreenshotAction();
+        check(f.screenshotAction.enabled && f.screenshotAction.alpha == 1f
+                && "保存截图".equals(f.screenshotAction.description), "shortcut becomes available again after save or cancellation");
+    }
+
     private static void check(boolean ok, String scenario) {
         if (!ok) throw new AssertionError(scenario);
         checks++;
@@ -165,9 +190,14 @@ final class Ui {
 
 class View {
     int color, x, y;
-    String text;
+    String text, description;
+    boolean enabled;
+    float alpha;
     void setBackgroundColor(int color) { this.color = color; }
     void setTextColor(int color) { this.color = color; }
+    void setEnabled(boolean enabled) { this.enabled = enabled; }
+    void setAlpha(float alpha) { this.alpha = alpha; }
+    void setContentDescription(String description) { this.description = description; }
 }
 
 final class RemoteSettingsView extends View {

@@ -159,7 +159,6 @@ public final class ScreenController implements Closeable {
         } finally { run.shots.remove(capture); closeQuietly(capture); }
     }
     private void screenshots(Run run) throws IOException, InterruptedException {
-        status(run, "兼容模式：截图刷新，支持单击、长按和单指滑动");
         while (isCurrent(run)) {
             byte[] bytes = screenshot(run); int[] size = pngSize(bytes);
             BitmapFactory.Options decode = new BitmapFactory.Options(); decode.inPreferredConfig = Bitmap.Config.RGB_565;
@@ -170,10 +169,8 @@ public final class ScreenController implements Closeable {
             if (bitmap == null) throw new IOException("PNG 解码失败");
             if (framePending.compareAndSet(false, true)) main.post(() -> {
                 try {
-                    if (isCurrent(run)) {
-                        listener.onFrame(bitmap, size[0], size[1]);
-                        if (run.legacyScreenshotNotice) listener.onStatus("兼容模式 · " + size[0] + " × " + size[1] + " · 旧版目标通过临时文件刷新，速度较慢");
-                    } else bitmap.recycle();
+                    if (isCurrent(run)) listener.onFrame(bitmap, size[0], size[1]);
+                    else bitmap.recycle();
                 }
                 finally { framePending.set(false); }
             }); else bitmap.recycle();
@@ -259,7 +256,7 @@ public final class ScreenController implements Closeable {
         int[] initialSize = ScrcpyProtocol.readVideoHeader(input);
         post(run, () -> listener.onVideoSize(initialSize[0], initialSize[1]));
         if (run.options.turnScreenOff) writeControl(run, new byte[]{10, 0});
-        status(run, "正常模式：H.264 视频与多点触控；实际兼容性取决于目标系统");
+        status(run, "正在等待 H.264 首帧…");
         byte[] latestSps = null, latestPps = null;
         while (isCurrent(run)) {
             ScrcpyProtocol.Packet packet = ScrcpyProtocol.readPacket(input);

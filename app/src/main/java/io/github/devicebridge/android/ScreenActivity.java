@@ -11,6 +11,7 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 
@@ -18,6 +19,7 @@ import android.graphics.SurfaceTexture;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.text.TextUtils;
 import android.view.*;
 import android.widget.*;
 import io.github.devicebridge.core.AdbSession;
@@ -29,6 +31,8 @@ import java.util.*;
 /** Separate connection settings and remote session; ordinary Android controls, no copied artwork. */
 public final class ScreenActivity extends ThemedActivity implements ScreenController.Listener, TextureView.SurfaceTextureListener {
     private static final int EXPORT_PNG = 4101;
+    private enum Icon { NAVIGATION, HELP, MORE, BACK, SCREENSHOT, FULLSCREEN, DRAG }
+
     private ScreenController controller;
     private ScreenController.Options options = new ScreenController.Options();
     private SharedPreferences prefs;
@@ -37,6 +41,7 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
     private TextureView texture;
     private ImageView screenshot;
     private TextView status;
+    private View screenshotAction, fullscreenAction;
     private RemoteSettingsView settings;
     private final List<Runnable> chromeAppearance = new ArrayList<>();
     private boolean renderedDark, statusError;
@@ -44,7 +49,7 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
     private SurfaceTexture activeTexture;
     private Bitmap shownBitmap;
     private int frameWidth, frameHeight, resolutionIndex, navigationIndex = 1, orientationIndex;
-    private boolean fullScreen, viewing, resumed, exporting, firstFrame;
+    private boolean fullScreen, viewing, resumed, exporting, savingScreenshot, firstFrame;
     private byte[] exportPng;
     private final Map<Integer, int[]> pointers = new LinkedHashMap<>();
     private int[] startPoint;
@@ -110,6 +115,14 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
     }
     private Button button(String text, Runnable action) {
         Button b = new Button(this); b.setText(text); b.setAllCaps(false); b.setOnClickListener(v -> action.run());
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(dp(48));
+        b.setMinimumHeight(dp(48));
+        b.setSingleLine(true);
+        b.setEllipsize(TextUtils.TruncateAt.END);
+        b.setTextSize(14);
+        b.setPadding(dp(4), 0, dp(4), 0);
         chromeAppearance.add(() -> {
             b.setTextColor(Ui.ink(this));
             TypedArray style = obtainStyledAttributes(null, new int[]{android.R.attr.background},
@@ -135,12 +148,13 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         disposeSurface(); root.removeAllViews(); applyFullscreen(false);
         chromeAppearance.clear();
         status = null;
+        screenshotAction = fullscreenAction = null;
         LinearLayout outer = column(); root.addView(outer, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout toolbar = toolbar("远程控制", this::settingsNavigation, true);
-        toolbar.addView(toolbarIcon(1, "帮助", this::help), new LinearLayout.LayoutParams(dp(48), dp(48)));
-        View overflow = toolbarIcon(2, "更多选项", () -> {});
+        addToolbarAction(toolbar, toolbarIcon(Icon.HELP, "帮助", this::help));
+        View overflow = toolbarIcon(Icon.MORE, "更多选项", null);
         overflow.setOnClickListener(v -> settingsMenu(v));
-        toolbar.addView(overflow, new LinearLayout.LayoutParams(dp(40), dp(48)));
+        addToolbarAction(toolbar, overflow);
         outer.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(56)));
 
         settings = new RemoteSettingsView(this, this::connect);
@@ -178,31 +192,71 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         }); menu.show();
     }
     private void provenance() { RemoteSettingsView.showProvenance(this); }
-    private LinearLayout toolbar(String title, Runnable back) { return toolbar(title, back, false); }
     private LinearLayout toolbar(String title, Runnable back, boolean navigation) {
         LinearLayout bar = new LinearLayout(this); bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.addView(toolbarIcon(navigation ? 0 : 3, navigation ? "导航" : "返回", back), new LinearLayout.LayoutParams(dp(56), dp(56)));
-        TextView name = new TextView(this); name.setText(title); name.setTextSize(20); name.setGravity(Gravity.CENTER_VERTICAL); name.setPadding(dp(16), 0, 0, 0);
+        addToolbarAction(bar, toolbarIcon(navigation ? Icon.NAVIGATION : Icon.BACK,
+                navigation ? "导航" : "退出远程控制", back));
+        TextView name = new TextView(this); name.setText(title); name.setTextSize(18); name.setGravity(Gravity.CENTER_VERTICAL);
+        name.setPaddingRelative(dp(navigation ? 8 : 4), 0, dp(navigation ? 4 : 2), 0);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
         chromeAppearance.add(() -> {
             bar.setBackgroundColor(Ui.page(this));
             name.setTextColor(Ui.ink(this));
         });
         bar.addView(name, new LinearLayout.LayoutParams(0, dp(56), 1)); return bar;
     }
-    private View toolbarIcon(int kind, String description, Runnable action) {
+    private void addToolbarAction(LinearLayout toolbar, View action) {
+        toolbar.addView(action, new LinearLayout.LayoutParams(dp(48), dp(48)));
+    }
+    private View toolbarIcon(Icon kind, String description, Runnable action) {
         View icon = new View(this) {
             private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final RectF camera = new RectF(-10, -6, 10, 8);
             @Override protected void onDraw(Canvas canvas) {
                 super.onDraw(canvas); canvas.save(); canvas.translate(getWidth() / 2f, getHeight() / 2f);
                 float density = getResources().getDisplayMetrics().density; canvas.scale(density, density);
                 paint.setColor(Ui.muted(ScreenActivity.this)); paint.setStrokeWidth(2); paint.setStrokeCap(Paint.Cap.ROUND); paint.setStyle(Paint.Style.STROKE);
-                if (kind == 0) { for (int y = -5; y <= 5; y += 5) canvas.drawLine(-8, y, 8, y, paint); }
-                else if (kind == 1) {
-                    canvas.drawCircle(0, 0, 9, paint); paint.setStyle(Paint.Style.FILL); paint.setTextSize(15); paint.setTextAlign(Paint.Align.CENTER);
-                    canvas.drawText("?", 0, -(paint.ascent() + paint.descent()) / 2f, paint);
-                } else if (kind == 2) { paint.setStyle(Paint.Style.FILL); for (int y = -6; y <= 6; y += 6) canvas.drawCircle(0, y, 1.8f, paint); }
-                else { canvas.drawLine(7, 0, -7, 0, paint); canvas.drawLine(-7, 0, -1, -6, paint); canvas.drawLine(-7, 0, -1, 6, paint); }
+                switch (kind) {
+                    case NAVIGATION:
+                        for (int y = -5; y <= 5; y += 5) canvas.drawLine(-8, y, 8, y, paint);
+                        break;
+                    case HELP:
+                        canvas.drawCircle(0, 0, 9, paint); paint.setStyle(Paint.Style.FILL); paint.setTextSize(15); paint.setTextAlign(Paint.Align.CENTER);
+                        canvas.drawText("?", 0, -(paint.ascent() + paint.descent()) / 2f, paint);
+                        break;
+                    case MORE:
+                        paint.setStyle(Paint.Style.FILL);
+                        for (int y = -6; y <= 6; y += 6) canvas.drawCircle(0, y, 1.8f, paint);
+                        break;
+                    case BACK:
+                        canvas.drawLine(7, 0, -7, 0, paint); canvas.drawLine(-7, 0, -1, -6, paint); canvas.drawLine(-7, 0, -1, 6, paint);
+                        break;
+                    case SCREENSHOT:
+                        canvas.drawRoundRect(camera, 2, 2, paint);
+                        canvas.drawLine(-4, -9, 4, -9, paint);
+                        canvas.drawCircle(0, 1, 3, paint);
+                        break;
+                    case FULLSCREEN:
+                        for (int x = -1; x <= 1; x += 2) for (int y = -1; y <= 1; y += 2) {
+                            int corner = fullScreen ? 3 : 8;
+                            int end = fullScreen ? 8 : 3;
+                            canvas.drawLine(x * corner, y * corner, x * end, y * corner, paint);
+                            canvas.drawLine(x * corner, y * corner, x * corner, y * end, paint);
+                        }
+                        break;
+                    case DRAG:
+                        paint.setStyle(Paint.Style.FILL);
+                        for (int x = -3; x <= 3; x += 6) for (int y = -6; y <= 6; y += 6) {
+                            canvas.drawCircle(x, y, 1.5f, paint);
+                        }
+                        break;
+                }
                 canvas.restore();
+            }
+            @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(info);
+                if (isClickable()) info.setClassName(Button.class.getName());
             }
         };
         icon.setContentDescription(description); icon.setFocusable(true);
@@ -210,7 +264,8 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
             icon.setBackground(Compatibility.ripple(Ui.rippleColor(this), null, rounded(Ui.surface(this), 24)));
             icon.invalidate();
         });
-        icon.setOnClickListener(v -> action.run()); return icon;
+        if (action != null) icon.setOnClickListener(v -> action.run());
+        return icon;
     }
     private void showScreen() {
         viewing = true; firstFrame = false; frameWidth = frameHeight = 0; root.removeAllViews();
@@ -218,8 +273,23 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         settings = null;
         statusError = false;
         LinearLayout screen = column(); root.addView(screen, new FrameLayout.LayoutParams(-1, -1));
-        LinearLayout bar = toolbar("远程控制", this::confirmExit); bar.addView(toolbarIcon(2, "更多选项", this::sessionMenu), new LinearLayout.LayoutParams(dp(48), dp(48))); screen.addView(bar);
-        status = label("正在准备显示区域…", 12); screen.addView(status);
+        LinearLayout bar = toolbar("远控", this::confirmExit, false);
+        screenshotAction = toolbarIcon(Icon.SCREENSHOT, "保存截图", this::captureExport);
+        fullscreenAction = toolbarIcon(Icon.FULLSCREEN, "", this::toggleFullscreen);
+        addToolbarAction(bar, screenshotAction);
+        addToolbarAction(bar, fullscreenAction);
+        addToolbarAction(bar, toolbarIcon(Icon.MORE, "更多选项", this::sessionMenu));
+        screen.addView(bar);
+        updateScreenshotAction();
+        status = label("正在准备显示区域…", 12);
+        status.setSingleLine(true);
+        status.setEllipsize(TextUtils.TruncateAt.END);
+        status.setGravity(Gravity.CENTER_VERTICAL);
+        status.setOnClickListener(v -> showStatusDetails());
+        status.setFocusable(true);
+        chromeAppearance.add(() -> status.setBackground(
+                Compatibility.ripple(Ui.rippleColor(this), rounded(Ui.surface(this), 0), null)));
+        screen.addView(status);
         picture = new FrameLayout(this); picture.setBackgroundColor(Color.BLACK); screen.addView(picture, new LinearLayout.LayoutParams(-1, 0, 1));
         texture = new TextureView(this); texture.setSurfaceTextureListener(this); picture.addView(texture, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         screenshot = new ImageView(this); screenshot.setScaleType(options.stretch ? ImageView.ScaleType.FIT_XY : ImageView.ScaleType.FIT_CENTER);
@@ -228,60 +298,82 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         View touches = new View(this); touches.setContentDescription("目标屏幕触控区域"); touches.setOnTouchListener(this::touch);
         picture.addView(touches, new FrameLayout.LayoutParams(-1, -1));
         picture.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> resizeVideo());
-        LinearLayout bottomNav = navigation();
-        if (navigationIndex == 0) screen.addView(bottomNav);
-        else if (navigationIndex == 1) {
-            FrameLayout floating = new FrameLayout(this);
-            LinearLayout row = new LinearLayout(this); TextView handle = label("⋮⋮", 20); row.addView(handle); row.addView(bottomNav); floating.addView(row);
-            chromeAppearance.add(() -> {
-                floating.setBackgroundColor(Ui.color(this, R.color.ui_floating_surface));
-                handle.setTextColor(Ui.ink(this));
-            });
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL); lp.bottomMargin = dp(20); picture.addView(floating, lp);
-            FrameLayout viewport = picture;
-            viewport.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) ->
-                    moveFloatingNavigation(viewport, floating, floating.getX(), floating.getY()));
-            handle.setOnTouchListener(new View.OnTouchListener() {
-                float dx, dy;
-                @Override public boolean onTouch(View view, android.view.MotionEvent e) {
-                    if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) { dx = floating.getX() - e.getRawX(); dy = floating.getY() - e.getRawY(); return true; }
-                    if (e.getActionMasked() == android.view.MotionEvent.ACTION_MOVE) {
-                        moveFloatingNavigation(viewport, floating, e.getRawX() + dx, e.getRawY() + dy);
-                    }
-                    return true;
-                }
-            });
-        }
+        if (navigationIndex == 0) screen.addView(navigation(false));
+        else if (navigationIndex == 1) showFloatingNavigation(picture);
         updateChromeAppearance();
         applyFullscreen(fullScreen); applyOrientation();
         if (options.compatibility) startIfReady();
+    }
+    private void showFloatingNavigation(FrameLayout viewport) {
+        LinearLayout floating = new LinearLayout(this) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                int width = Math.min(MeasureSpec.getSize(widthSpec), dp(248));
+                super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), heightSpec);
+            }
+        };
+        floating.setGravity(Gravity.CENTER_VERTICAL);
+        View handle = toolbarIcon(Icon.DRAG, "拖动悬浮导航", null);
+        addToolbarAction(floating, handle);
+        floating.addView(navigation(true), new LinearLayout.LayoutParams(0, -2, 1));
+        chromeAppearance.add(() -> floating.setBackground(
+                rounded(Ui.color(this, R.color.ui_floating_surface), 14)));
+        FrameLayout.LayoutParams bounds = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        bounds.bottomMargin = dp(12);
+        viewport.addView(floating, bounds);
+        floating.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) ->
+                moveFloatingNavigation(viewport, floating, floating.getX(), floating.getY()));
+        handle.setOnTouchListener(new View.OnTouchListener() {
+            float dx, dy;
+            @Override public boolean onTouch(View view, MotionEvent event) {
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    dx = floating.getX() - event.getRawX();
+                    dy = floating.getY() - event.getRawY();
+                } else if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                    moveFloatingNavigation(viewport, floating, event.getRawX() + dx, event.getRawY() + dy);
+                }
+                return true;
+            }
+        });
     }
     private static void moveFloatingNavigation(FrameLayout viewport, View floating, float x, float y) {
         floating.setX(Math.max(0, Math.min(viewport.getWidth() - floating.getWidth(), x)));
         floating.setY(Math.max(0, Math.min(viewport.getHeight() - floating.getHeight(), y)));
     }
-    private LinearLayout navigation() {
+    private LinearLayout navigation(boolean floating) {
         LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.CENTER);
-        chromeAppearance.add(() -> row.setBackgroundColor(Ui.raised(this)));
-        row.addView(button("返回", () -> controller.key(4))); row.addView(button("主页", () -> controller.key(3))); row.addView(button("最近", () -> controller.key(187))); return row;
+        if (!floating) chromeAppearance.add(() -> row.setBackgroundColor(Ui.raised(this)));
+        row.addView(button("返回", () -> controller.key(4)), new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(button("主页", () -> controller.key(3)), new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(button("最近", () -> controller.key(187)), new LinearLayout.LayoutParams(0, -2, 1));
+        return row;
     }
     private void sessionMenu() {
-        String[] items = {"重新连接", "保存截图", "输入文本", "全屏开关", "本机显示方向", "旋转目标屏幕", "目标物理屏幕", "连接参数", "控制帮助", "退出远程控制"};
+        String[] items = {"重新连接", "输入文本", "本机显示方向", "旋转目标屏幕", "目标物理屏幕", "连接参数", "控制帮助"};
         new AlertDialog.Builder(this).setTitle("远程控制").setItems(items, (d, which) -> {
             switch (which) {
-                case 0: releasePointers(); controller.stop(); startIfReady(); break;
-                case 1: captureExport(); break;
-                case 2: inputText(); break;
-                case 3: fullScreen = !fullScreen; saveSettings(); applyFullscreen(fullScreen); break;
-                case 4: chooseOrientation(); break;
-                case 5: try { controller.rotateDevice(); } catch (RuntimeException e) { onError(e.getMessage()); } break;
-                case 6: choosePower(); break;
-                case 7: showSettings(); break;
-                case 8: help(); break;
-                case 9: confirmExit(); break;
+                case 0: reconnect(); break;
+                case 1: inputText(); break;
+                case 2: chooseOrientation(); break;
+                case 3: try { controller.rotateDevice(); } catch (RuntimeException e) { onError(e.getMessage()); } break;
+                case 4: choosePower(); break;
+                case 5: showSettings(); break;
+                case 6: help(); break;
                 default: break;
             }
         }).show();
+    }
+    private void reconnect() {
+        releasePointers();
+        controller.stop();
+        exporting = false;
+        updateScreenshotAction();
+        startIfReady();
+    }
+    private void showStatusDetails() {
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("投屏状态")
+                .setMessage(status.getText()).setPositiveButton("关闭", null);
+        if (statusError && !controller.running()) dialog.setNeutralButton("重新连接", (d, w) -> reconnect());
+        dialog.show();
     }
     private void advanced() { RemoteSettingsView.showAdvanced(this); }
     private void chooseOrientation() {
@@ -307,28 +399,85 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         })); dialog.show();
     }
     private void captureExport() {
-        if (exporting) return; exporting = true; onStatus("正在获取当前 PNG 截图…");
+        if (screenshotBusy()) return;
+        exporting = true;
+        updateScreenshotAction();
+        onStatus("正在获取 PNG 截图…");
         controller.capture((png, error) -> {
-            exporting = false; if (error != null) { onError(error); return; }
-            if (ScreenshotStore.hasDirectory(this)) { new Thread(() -> { try { ScreenshotStore.saveConfigured(this,png); runOnUiThread(() -> {if(!isFinishing()&&!isDestroyed())onStatus("截图已保存到设置目录");}); } catch(IOException e) { runOnUiThread(() -> {if(!isFinishing()&&!isDestroyed())onError(e.getMessage());}); } },"screenshot-save").start(); return; }
+            exporting = false;
+            if (error != null) {
+                updateScreenshotAction();
+                onError(error);
+                return;
+            }
+            if (ScreenshotStore.hasDirectory(this)) {
+                writeScreenshot(png, null);
+                return;
+            }
             exportPng = png;
+            updateScreenshotAction();
             Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/png")
                     .putExtra(Intent.EXTRA_TITLE, "金甲虫ADB助手截图-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".png");
-            try { startActivityForResult(save, EXPORT_PNG); } catch (RuntimeException e) { exportPng = null; onError("无法打开系统保存位置：" + e.getMessage()); }
+            try { startActivityForResult(save, EXPORT_PNG); }
+            catch (RuntimeException e) {
+                exportPng = null;
+                updateScreenshotAction();
+                onError("无法打开系统保存位置：" + e.getMessage());
+            }
         });
+    }
+    private boolean screenshotBusy() { return exporting || savingScreenshot || exportPng != null; }
+    private void updateScreenshotAction() {
+        if (screenshotAction == null) return;
+        boolean busy = screenshotBusy();
+        screenshotAction.setEnabled(!busy);
+        screenshotAction.setAlpha(busy ? 0.45f : 1f);
+        screenshotAction.setContentDescription(busy ? "正在处理截图" : "保存截图");
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (request != EXPORT_PNG) return;
-        final byte[] png = exportPng; exportPng = null;
-        if (result != RESULT_OK || data == null || data.getData() == null) return;
-        if (png == null) { onError("截图已在页面重建后失效，请重新保存"); return; }
-        Uri uri = data.getData();
+        byte[] png = exportPng;
+        exportPng = null;
+        if (result == RESULT_OK && data != null && data.getData() != null) {
+            if (png != null) {
+                writeScreenshot(png, data.getData());
+                return;
+            }
+            onError("截图已在页面重建后失效，请重新保存");
+        }
+        updateScreenshotAction();
+    }
+    private void writeScreenshot(byte[] png, Uri destination) {
+        savingScreenshot = true;
+        updateScreenshotAction();
+        onStatus("正在保存截图…");
         new Thread(() -> {
-            try (OutputStream output = getContentResolver().openOutputStream(uri, "w")) {
-                if (output == null) throw new IOException("无法写入所选文件"); output.write(png); output.flush();
-                runOnUiThread(() -> { if (!isFinishing()) Toast.makeText(this, "截图已保存", Toast.LENGTH_SHORT).show(); });
-            } catch (Exception e) { runOnUiThread(() -> { if (!isFinishing()) onError("保存失败：" + e.getMessage()); }); }
+            String error = null;
+            try {
+                if (destination == null) ScreenshotStore.saveConfigured(this, png);
+                else try (OutputStream output = getContentResolver().openOutputStream(destination, "w")) {
+                    if (output == null) throw new IOException("无法写入所选文件");
+                    output.write(png);
+                    output.flush();
+                }
+            } catch (Exception e) {
+                error = "保存失败：" + e.getMessage();
+            }
+            String failure = error;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                savingScreenshot = false;
+                updateScreenshotAction();
+                if (failure != null) onError(failure);
+                else {
+                    if (!statusError) {
+                        if (firstFrame) showFrameStatus();
+                        else onStatus("截图已保存");
+                    }
+                    Toast.makeText(this, "截图已保存", Toast.LENGTH_SHORT).show();
+                }
+            });
         }, "jinjiachong-png-export").start();
     }
     private boolean touch(View v, android.view.MotionEvent e) {
@@ -370,8 +519,7 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         if (!resumed || !viewing || controller == null || controller.running()) return;
         if (!options.compatibility && (surface == null || !surface.isValid())) return;
         frameWidth = frameHeight = 0; firstFrame = false;
-        statusError = false;
-        updateStatusColor();
+        onStatus(options.compatibility ? "正在获取首张截图…" : "正在连接 H.264 投屏…");
         if (screenshot != null) screenshot.setImageDrawable(null);
         if (shownBitmap != null) { shownBitmap.recycle(); shownBitmap = null; }
         try { controller.start(options, surface); } catch (RuntimeException e) { onError(e.getMessage()); }
@@ -383,19 +531,33 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
     }
     @Override public void onError(String error) {
         statusError = true;
-        if (status != null) status.setText("错误：" + error);
+        String detail = error == null ? "远控失败" : error;
+        if (status != null) status.setText("错误：" + detail);
         updateStatusColor();
-        Toast.makeText(this, error == null ? "远控失败" : error, Toast.LENGTH_LONG).show();
+        Toast.makeText(this, detail, Toast.LENGTH_LONG).show();
     }
     @Override public void onFrame(Bitmap bitmap, int width, int height) {
         if (!viewing) { bitmap.recycle(); return; }
-        updateSize(width, height); Bitmap old = shownBitmap; shownBitmap = bitmap; screenshot.setImageBitmap(bitmap);
+        boolean resized = updateSize(width, height);
+        Bitmap old = shownBitmap; shownBitmap = bitmap; screenshot.setImageBitmap(bitmap);
         if (old != null && old != bitmap) old.recycle();
-        if (!firstFrame) { firstFrame = true; onStatus("兼容模式 · " + width + " × " + height + " · 单指截图控制"); }
+        frameDisplayed(resized);
     }
-    @Override public void onVideoSize(int width, int height) { updateSize(width, height); resizeVideo(); }
-    private void updateSize(int width, int height) {
-        if ((frameWidth != width || frameHeight != height) && frameWidth > 0 && frameHeight > 0) {
+    @Override public void onVideoSize(int width, int height) {
+        boolean resized = updateSize(width, height);
+        resizeVideo();
+        if (resized && firstFrame && !statusError && !screenshotBusy()) showFrameStatus();
+    }
+    private void frameDisplayed(boolean resized) {
+        if ((!firstFrame || resized) && !statusError && !screenshotBusy()) showFrameStatus();
+        firstFrame = true;
+    }
+    private void showFrameStatus() {
+        onStatus((options.compatibility ? "兼容截图" : "H.264 投屏") + " · " + frameWidth + " × " + frameHeight);
+    }
+    private boolean updateSize(int width, int height) {
+        boolean resized = frameWidth != width || frameHeight != height;
+        if (resized && frameWidth > 0 && frameHeight > 0) {
             // The server rejects old-size coordinates after rotation; release using the new size.
             for (Map.Entry<Integer,int[]> p : pointers.entrySet()) {
                 int x = Math.min(width - 1, (int) ((long) p.getValue()[0] * width / frameWidth));
@@ -405,6 +567,7 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
             pointers.clear(); compatibleGesture = false;
         }
         frameWidth = width; frameHeight = height;
+        return resized;
     }
     private void resizeVideo() {
         if (picture == null || texture == null || frameWidth <= 0 || frameHeight <= 0) return;
@@ -416,14 +579,33 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
     @Override public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) { if (surface != null) surface.release(); activeTexture = texture; surface = new Surface(texture); startIfReady(); }
     @Override public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) { }
     @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) { if (texture == activeTexture) { if (controller != null) controller.stop(); disposeSurface(); } return true; }
-    @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) { }
+    @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {
+        if (!firstFrame && texture == activeTexture && viewing && resumed
+                && frameWidth > 0 && frameHeight > 0 && controller.running()) frameDisplayed(false);
+    }
     private void disposeSurface() { activeTexture = null; if (surface != null) { surface.release(); surface = null; } }
     private void applyFullscreen(boolean enabled) {
         Compatibility.fullscreen(getWindow(), enabled);
+        if (fullscreenAction != null) {
+            fullscreenAction.setContentDescription(enabled ? "退出全屏" : "进入全屏");
+            fullscreenAction.invalidate();
+        }
+    }
+    private void toggleFullscreen() {
+        fullScreen = !fullScreen;
+        saveSettings();
+        applyFullscreen(fullScreen);
     }
     @Override public void onWindowFocusChanged(boolean hasFocus) { super.onWindowFocusChanged(hasFocus); if (hasFocus && viewing) applyFullscreen(fullScreen); }
     @Override protected void onResume() { super.onResume(); resumed = true; startIfReady(); }
-    @Override protected void onPause() { resumed = false; releasePointers(); exporting = false; if (controller != null) controller.stop(); super.onPause(); }
+    @Override protected void onPause() {
+        resumed = false;
+        releasePointers();
+        exporting = false;
+        updateScreenshotAction();
+        if (controller != null) controller.stop();
+        super.onPause();
+    }
     @Override protected void onDestroy() { if (controller != null) controller.close(); disposeSurface(); if (shownBitmap != null) { if (screenshot != null) screenshot.setImageDrawable(null); shownBitmap.recycle(); shownBitmap = null; } super.onDestroy(); }
     @Override protected void onSaveInstanceState(Bundle out) { out.putBoolean("viewing", viewing); super.onSaveInstanceState(out); }
     @Override public void onBackPressed() { if (viewing) confirmExit(); else super.onBackPressed(); }
