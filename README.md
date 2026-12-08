@@ -5,13 +5,15 @@
 [![Android CI](https://github.com/Antman2023/goldadbhelper/actions/workflows/android-ci.yml/badge.svg)](https://github.com/Antman2023/goldadbhelper/actions/workflows/android-ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Android: API 19+](https://img.shields.io/badge/Android-API%2019%2B-green.svg)](app/build.gradle)
-[![Version: 0.1.13](https://img.shields.io/badge/version-0.1.13-orange.svg)](https://github.com/Antman2023/goldadbhelper/releases/latest)
+[![Version: 0.1.14](https://img.shields.io/badge/version-0.1.14-orange.svg)](https://github.com/Antman2023/goldadbhelper/releases/latest)
 
 从连接、查看设备信息，到文件传输、应用管理和命令终端，把常用 ADB 工作放在一个应用里。支持 TCP / USB ADB，提供 Android 11+ 无线调试配对、外部 ADB server、投屏与 Fastboot 入口。
 
 项目使用独立的 Java ADB 协议实现，提供 TCP、USB 和 Android 11+ 无线调试配对入口。应用名称、图标、包名和开发签名均为独立身份。
 
-> **当前版本 `0.1.13`（Android 4.4 / API 19+）。** 远控跟随系统切换浅色和深色时，保留当前投屏会话、全屏状态及悬浮导航位置。H.264 与兼容截图模式的画面刷新和触控已通过 Android 10 模拟器验证，真机复验待完成。
+> **当前版本 `0.1.14`（Android 4.4 / API 19+）。** 远控工具栏可直接保存截图和切换全屏。悬浮导航会随窗口收窄，首帧显示后，状态栏会显示投屏模式和分辨率。窄屏布局、H.264 全屏切换及兼容模式截图保存已通过 Android 10 模拟器验证，真机复验待完成。
+
+`0.1.13` 在远控跟随系统切换浅色和深色时保留当前投屏会话、全屏状态及悬浮导航位置。
 
 `0.1.12` 在主题切换时保留连接页草稿、滚动位置及同一设备会话中的文件剪贴板。传输文件、等待 USB 授权或使用终端时，主界面会延后更新主题。
 
@@ -214,7 +216,7 @@ bash tools/build-apk.sh
 
 | 主要输出 | 内容 |
 | --- | --- |
-| `build/outputs/金甲虫ADB助手-0.1.13.apk` | 开发签名 APK |
+| `build/outputs/金甲虫ADB助手-0.1.14.apk` | 开发签名 APK |
 | `build/outputs/构建来源.json` | APK、源码归档和服务端资源的哈希记录 |
 | `build/金甲虫ADB助手-对应源码及许可.zip` | 此次构建的对应源码与许可 |
 | `build/source-inputs.json` | 构建输入文件及其 SHA-256 |
@@ -258,7 +260,7 @@ gradle :app:assembleDebug
 | JVM / 宿主回归 | ADB 协议、文件与命令模型、配对、导航及构建检查；合成数据和控件替身不等于 Android 运行验收 |
 | 隔离 Android 运行 | 历史 API 19 / 26 开发包完成部分连接、信息、文件、应用和 PTY 检查；记录绑定具体 APK 哈希 |
 | 本机应用选择 | `0.1.1` 开发包在 API 26 验证列表、图标、搜索、亮暗主题、选择和快照确认；API 30+ / OEM 限制仍待验证 |
-| 投屏 | API 29 软件模拟器的 ADB 回环已验证 H.264 与兼容截图模式在系统主题切换后的新画面和触控。兼容截图模式还验证了切换期间的 PNG 保存；真机复验待完成 |
+| 投屏 | API 29 软件模拟器的 ADB 回环已验证 H.264 投屏中切换全屏、切换主题后的画面与触控，以及兼容截图模式的 PNG 保存。240dp 窄窗口已验证远控快捷键和悬浮导航布局，真机复验待完成 |
 | USB / Fastboot | 有协议实现与模拟测试；物理连接、拔线、刷写和临时启动未完成硬件验收 |
 | `0.1.3-dev` 导航 | 图库对应冻结包已通过 API 26 的 12 组受影响 UI 与 1 组身份 / 日志 / 清理检查；当前 `main` 后续取消竞态修复不能由旧包截图代替验收 |
 
