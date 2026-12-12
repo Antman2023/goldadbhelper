@@ -150,7 +150,7 @@ public final class RemoteSettingsView extends ScrollView {
                 .setPositiveButton("知道了", null).show();
     }
     public static void showHelp(Activity activity) {
-        new AlertDialog.Builder(activity).setTitle("控制帮助").setMessage("正常模式使用官方开源 scrcpy 2.4 自行构建的服务端，配套独立 Android 客户端。\n\n正常模式：直接触摸画面，支持多指、长按、拖动。黑边不传递触摸。\n\n兼容模式：抬手后执行单击/滑动；长按通过原地 swipe 实现，不支持多指。\n\n部分品牌需在目标开发者选项开启模拟输入/USB 调试（安全设置）。安全窗口可能黑屏。目标旋转时旧坐标会失效，请抬手再操作。\n\n直接输入受目标键盘映射限制；中文请选择粘贴，该操作会覆盖目标剪贴板。音频不转发。\n\n返回本机后台会停止投屏，回到本页后重新建立会话。")
+        new AlertDialog.Builder(activity).setTitle("控制帮助").setMessage("悬浮导航：轻点六点手柄可收起或展开导航键，拖动手柄可移动位置。\n\n正常模式使用官方开源 scrcpy 2.4 自行构建的服务端，配套独立 Android 客户端。\n\n正常模式：直接触摸画面，支持多指、长按、拖动。黑边不传递触摸。\n\n兼容模式：抬手后执行单击/滑动；长按通过原地 swipe 实现，不支持多指。\n\n部分品牌需在目标开发者选项开启模拟输入/USB 调试（安全设置）。安全窗口可能黑屏。目标旋转时旧坐标会失效，请抬手再操作。\n\n直接输入受目标键盘映射限制；中文请选择粘贴，该操作会覆盖目标剪贴板。音频不转发。\n\n返回本机后台会停止投屏，回到本页后重新建立会话。")
                 .setNeutralButton("开源组件", (d, w) -> showProvenance(activity)).setPositiveButton("知道了", null).show();
     }
 }

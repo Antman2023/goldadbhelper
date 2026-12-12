@@ -304,40 +304,99 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         applyFullscreen(fullScreen); applyOrientation();
         if (options.compatibility) startIfReady();
     }
+    private static final class FloatingPosition {
+        // Store fractions of the available travel, independent of screen size and density.
+        float horizontal = .5f, vertical = 1f;
+        boolean moved;
+        private Float handleX;
+
+        void rememberHandle(float x) { handleX = x; }
+
+        float left(int travelX, int handleOffset) {
+            if (handleX != null) {
+                if (travelX > 0) horizontal = Math.max(0, Math.min(1, (handleX - handleOffset) / travelX));
+                handleX = null;
+            }
+            return horizontal * Math.max(0, travelX);
+        }
+
+        void drag(float x, float y, int travelX, int travelY) {
+            if (travelX > 0) horizontal = Math.max(0, Math.min(1, x / travelX));
+            if (travelY > 0) vertical = Math.max(0, Math.min(1, y / travelY));
+            moved = true;
+        }
+
+        float top(int travelY, int margin) {
+            return Math.max(0, moved ? vertical * travelY : travelY - margin);
+        }
+
+        boolean isDrag(float dx, float dy, int slop) {
+            return dx * dx + dy * dy > slop * slop;
+        }
+    }
+
     private void showFloatingNavigation(FrameLayout viewport) {
+        FloatingPosition position = new FloatingPosition();
+        LinearLayout keys = navigation(true);
+        View handle = toolbarIcon(Icon.DRAG, "轻点收起悬浮导航，拖动可移动", null);
         LinearLayout floating = new LinearLayout(this) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
-                int width = Math.min(MeasureSpec.getSize(widthSpec), dp(248));
+                int desired = dp(keys.getVisibility() == GONE ? 48 : 248);
+                int width = Math.min(MeasureSpec.getSize(widthSpec), desired);
                 super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), heightSpec);
+            }
+            @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+                super.onLayout(changed, l, t, r, b);
+                setX(position.left(viewport.getWidth() - getWidth(), handle.getLeft()));
+                setY(position.top(viewport.getHeight() - getHeight(), dp(12)));
             }
         };
         floating.setGravity(Gravity.CENTER_VERTICAL);
-        View handle = toolbarIcon(Icon.DRAG, "拖动悬浮导航", null);
         addToolbarAction(floating, handle);
-        floating.addView(navigation(true), new LinearLayout.LayoutParams(0, -2, 1));
+        floating.addView(keys, new LinearLayout.LayoutParams(0, -2, 1));
         chromeAppearance.add(() -> floating.setBackground(
                 rounded(Ui.color(this, R.color.ui_floating_surface), 14)));
-        FrameLayout.LayoutParams bounds = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        bounds.bottomMargin = dp(12);
-        viewport.addView(floating, bounds);
-        floating.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) ->
-                moveFloatingNavigation(viewport, floating, floating.getX(), floating.getY()));
+        viewport.addView(floating, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        handle.setOnClickListener(v -> {
+            position.rememberHandle(floating.getX() + handle.getLeft());
+            boolean collapse = keys.getVisibility() == View.VISIBLE;
+            keys.setVisibility(collapse ? View.GONE : View.VISIBLE);
+            handle.setContentDescription(collapse ? "轻点展开悬浮导航，拖动可移动" : "轻点收起悬浮导航，拖动可移动");
+        });
+        int slop = ViewConfiguration.get(this).getScaledTouchSlop();
         handle.setOnTouchListener(new View.OnTouchListener() {
-            float dx, dy;
+            float downX, downY, left, top;
+            boolean dragging, cancelled;
             @Override public boolean onTouch(View view, MotionEvent event) {
-                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                    dx = floating.getX() - event.getRawX();
-                    dy = floating.getY() - event.getRawY();
-                } else if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
-                    moveFloatingNavigation(viewport, floating, event.getRawX() + dx, event.getRawY() + dy);
+                int action = event.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    downX = event.getRawX();
+                    downY = event.getRawY();
+                    left = floating.getX();
+                    top = floating.getY();
+                    dragging = cancelled = false;
+                    view.setPressed(true);
+                } else if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
+                    cancelled = true;
+                    view.setPressed(false);
+                } else if (!cancelled && (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP)) {
+                    float dx = event.getRawX() - downX, dy = event.getRawY() - downY;
+                    dragging |= position.isDrag(dx, dy, slop);
+                    if (dragging) {
+                        int travelX = Math.max(0, viewport.getWidth() - floating.getWidth());
+                        int travelY = Math.max(0, viewport.getHeight() - floating.getHeight());
+                        position.drag(left + dx, top + dy, travelX, travelY);
+                        floating.setX(position.left(travelX, handle.getLeft()));
+                        floating.setY(position.top(travelY, 0));
+                    }
+                    if (action == MotionEvent.ACTION_UP) {
+                        view.setPressed(false);
+                        if (!dragging) view.performClick();
+                    }
                 }
                 return true;
             }
         });
-    }
-    private static void moveFloatingNavigation(FrameLayout viewport, View floating, float x, float y) {
-        floating.setX(Math.max(0, Math.min(viewport.getWidth() - floating.getWidth(), x)));
-        floating.setY(Math.max(0, Math.min(viewport.getHeight() - floating.getHeight(), y)));
     }
     private LinearLayout navigation(boolean floating) {
         LinearLayout row = new LinearLayout(this); row.setGravity(Gravity.CENTER);

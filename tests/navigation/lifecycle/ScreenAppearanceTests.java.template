@@ -18,11 +18,31 @@ public final class ScreenAppearanceTests extends ScreenAppearanceActivity {
     /* SCREEN_FRAGMENTS */
 
     public static void main(String[] args) {
+        floatingNavigation();
         activeScreen();
         settingsAndPinnedMode();
         manualRecreation();
         screenshotActionWhileBusy();
         System.out.println("REMOTE APPEARANCE FRAGMENT TESTS: " + checks + " passed");
+    }
+
+    private static void floatingNavigation() {
+        FloatingPosition pos = new FloatingPosition();
+        check(pos.left(200, 0) == 100 && pos.top(300, 12) == 288, "starts centered above bottom");
+        check(!pos.isDrag(3, 4, 5) && pos.isDrag(4, 4, 5), "touch slop separates tap from drag");
+        pos.rememberHandle(100);
+        check(pos.left(400, 0) == 100, "collapse keeps handle under finger");
+        pos.drag(380, 75, 400, 300);
+        pos.rememberHandle(380);
+        check(pos.left(200, 0) == 200, "expanding near the right edge keeps all keys visible");
+        check(pos.left(100, 0) == 100 && pos.top(600, 12) == 150, "resize retains relative position");
+        pos.drag(-30, 400, 200, 300);
+        check(pos.left(200, 0) == 0 && pos.top(300, 12) == 300, "out-of-bounds drag is clamped");
+        pos.rememberHandle(250);
+        check(pos.left(200, 200) == 50, "right-to-left handle offset is respected");
+        pos.drag(0, 0, 0, 0);
+        check(pos.left(0, 0) == 0 && pos.top(-1, 12) == 0 && pos.left(200, 0) == 50,
+                "tight windows keep the last usable horizontal position");
     }
 
     private static void activeScreen() {
