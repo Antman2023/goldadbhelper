@@ -5,13 +5,15 @@
 [![Android CI](https://github.com/Antman2023/goldadbhelper/actions/workflows/android-ci.yml/badge.svg)](https://github.com/Antman2023/goldadbhelper/actions/workflows/android-ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Android: API 19+](https://img.shields.io/badge/Android-API%2019%2B-green.svg)](app/build.gradle)
-[![Version: 0.1.14](https://img.shields.io/badge/version-0.1.14-orange.svg)](https://github.com/Antman2023/goldadbhelper/releases/latest)
+[![Version: 0.1.15](https://img.shields.io/badge/version-0.1.15-orange.svg)](https://github.com/Antman2023/goldadbhelper/releases/latest)
 
 从连接、查看设备信息，到文件传输、应用管理和命令终端，把常用 ADB 工作放在一个应用里。支持 TCP / USB ADB，提供 Android 11+ 无线调试配对、外部 ADB server、投屏与 Fastboot 入口。
 
 项目使用独立的 Java ADB 协议实现，提供 TCP、USB 和 Android 11+ 无线调试配对入口。应用名称、图标、包名和开发签名均为独立身份。
 
-> **当前版本 `0.1.14`（Android 4.4 / API 19+）。** 远控工具栏可直接保存截图和切换全屏。悬浮导航会随窗口收窄，首帧显示后，状态栏会显示投屏模式和分辨率。窄屏布局、H.264 全屏切换及兼容模式截图保存已通过 Android 10 模拟器验证，真机复验待完成。
+> **当前版本 `0.1.15`（Android 4.4 / API 19+）。** 轻点六点手柄即可收起或展开悬浮导航。拖动后，切换全屏或旋转屏幕时会保留相对位置。新增交互待设备验证。
+
+`0.1.14` 远控工具栏可直接保存截图和切换全屏。悬浮导航会随窗口收窄，首帧显示后，状态栏会显示投屏模式和分辨率。窄屏布局、H.264 全屏切换及兼容模式截图保存已通过 Android 10 模拟器验证，真机复验待完成。
 
 `0.1.13` 在远控跟随系统切换浅色和深色时保留当前投屏会话、全屏状态及悬浮导航位置。
 
@@ -216,7 +218,7 @@ bash tools/build-apk.sh
 
 | 主要输出 | 内容 |
 | --- | --- |
-| `build/outputs/金甲虫ADB助手-0.1.14.apk` | 开发签名 APK |
+| `build/outputs/金甲虫ADB助手-0.1.15.apk` | 开发签名 APK |
 | `build/outputs/构建来源.json` | APK、源码归档和服务端资源的哈希记录 |
 | `build/金甲虫ADB助手-对应源码及许可.zip` | 此次构建的对应源码与许可 |
 | `build/source-inputs.json` | 构建输入文件及其 SHA-256 |
