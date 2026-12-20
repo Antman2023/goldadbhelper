@@ -5,13 +5,15 @@
 [![Android CI](https://github.com/Antman2023/goldadbhelper/actions/workflows/android-ci.yml/badge.svg)](https://github.com/Antman2023/goldadbhelper/actions/workflows/android-ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Android: API 19+](https://img.shields.io/badge/Android-API%2019%2B-green.svg)](app/build.gradle)
-[![Version: 0.1.15](https://img.shields.io/badge/version-0.1.15-orange.svg)](https://github.com/Antman2023/goldadbhelper/releases/latest)
+[![Version: 0.1.16](https://img.shields.io/badge/version-0.1.16-orange.svg)](https://github.com/Antman2023/goldadbhelper/releases/latest)
 
 从连接、查看设备信息，到文件传输、应用管理和命令终端，把常用 ADB 工作放在一个应用里。支持 TCP / USB ADB，提供 Android 11+ 无线调试配对、外部 ADB server、投屏与 Fastboot 入口。
 
 项目使用独立的 Java ADB 协议实现，提供 TCP、USB 和 Android 11+ 无线调试配对入口。应用名称、图标、包名和开发签名均为独立身份。
 
-> **当前版本 `0.1.15`（Android 4.4 / API 19+）。** 轻点六点手柄即可收起或展开悬浮导航。拖动后，切换全屏或旋转屏幕时会保留相对位置。新增交互待设备验证。
+> **当前版本 `0.1.16`（Android 4.4 / API 19+）。** 重连后恢复原功能页，上传下载可查看实时进度和逐项结果。修复 Android 10 本机目录访问失败，区分投屏中断与设备断线。
+
+`0.1.15` 轻点六点手柄即可收起或展开悬浮导航。拖动后，切换全屏或旋转屏幕时会保留相对位置。
 
 `0.1.14` 远控工具栏可直接保存截图和切换全屏。悬浮导航会随窗口收窄，首帧显示后，状态栏会显示投屏模式和分辨率。窄屏布局、H.264 全屏切换及兼容模式截图保存已通过 Android 10 模拟器验证，真机复验待完成。
 
@@ -194,7 +196,7 @@ API 19 兼容层使用 D8/L8 库回移植和 AndroidX MultiDex。历史安装与
 
 删除文件、清除应用数据、更改系统设置、重启和 Fastboot 刷写前，请核对目标与影响。取消不能撤销已经完成的设备修改；上传中断可能留下部分文件，结果为 `UNKNOWN` 时应先检查设备状态再重试。
 
-### 断线和传输处理（开发分支）
+### 断线和传输处理
 
 - **设备断开**后可选择重新连接。USB 和外部 ADB 服务需要重新选择设备。连接信息匹配时会回到原功能页，文件页重新读取目录，原目录无法访问时返回 `/sdcard`。请再次核对目标，尤其是可能被重新分配的网络地址。
 - **远程控制**在 ADB 重连后停留在设置页，点“连接”恢复投屏。仅投屏中断时，可点状态栏选择“重新投屏”或修改连接参数。
@@ -225,7 +227,7 @@ bash tools/build-apk.sh
 
 | 主要输出 | 内容 |
 | --- | --- |
-| `build/outputs/金甲虫ADB助手-0.1.15.apk` | 开发签名 APK |
+| `build/outputs/金甲虫ADB助手-0.1.16.apk` | 开发签名 APK |
 | `build/outputs/构建来源.json` | APK、源码归档和服务端资源的哈希记录 |
 | `build/金甲虫ADB助手-对应源码及许可.zip` | 此次构建的对应源码与许可 |
 | `build/source-inputs.json` | 构建输入文件及其 SHA-256 |
