@@ -48,6 +48,7 @@ final class Compatibility {
     static void buttonTint(CompoundButton button, ColorStateList color) { if (Build.VERSION.SDK_INT >= 21) Api21.buttonTint(button, color); }
     static void switchShowText(Switch view, boolean value) { if (Build.VERSION.SDK_INT >= 21) Api21.switchShowText(view, value); }
     static String[] splitSourceDirs(ApplicationInfo info) { return Build.VERSION.SDK_INT >= 21 ? Api21.splitSourceDirs(info) : null; }
+    static String usbSerial(android.hardware.usb.UsbDevice device) { return Build.VERSION.SDK_INT >= 21 ? Api21.usbSerial(device) : null; }
     static String usbProductName(android.hardware.usb.UsbDevice device) { return Build.VERSION.SDK_INT >= 21 ? Api21.usbProductName(device) : device.getDeviceName(); }
     static boolean supportsDocumentTree() { return Build.VERSION.SDK_INT >= 21; }
     static void inset(View root) {
@@ -228,6 +229,7 @@ final class Compatibility {
         public void close() throws IOException { if (!closed) { closed = true; descriptor.close(); } }
     }
     private static final class Api21 {
+        static String usbSerial(android.hardware.usb.UsbDevice device) { return device.getSerialNumber(); }
         static String usbProductName(android.hardware.usb.UsbDevice device) { return device.getProductName(); }
         static void elevation(View view, float pixels) { view.setElevation(pixels); }
         static void clipToOutline(View view, boolean value) { view.setClipToOutline(value); }

@@ -29,11 +29,21 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 
 /** Separate connection settings and remote session; ordinary Android controls, no copied artwork. */
-public final class ScreenActivity extends ThemedActivity implements ScreenController.Listener, TextureView.SurfaceTextureListener {
+public final class ScreenActivity extends ThemedActivity implements ScreenController.Listener, TextureView.SurfaceTextureListener, Ui.DialogOwner {
+    private final List<android.app.Dialog> dialogs = new ArrayList<>();
+    @Override public void ownDialog(android.app.Dialog dialog) {
+        dialogs.add(dialog);
+        dialog.setOnDismissListener(d -> dialogs.remove(dialog));
+    }
     private static final int EXPORT_PNG = 4101;
     private enum Icon { NAVIGATION, HELP, MORE, BACK, SCREENSHOT, FULLSCREEN, DRAG }
 
     private ScreenController controller;
+    private AdbSession session;
+    private final java.util.function.Consumer<AdbSession> sessionLoss = lost -> {
+        if (lost == session) leaveDisconnected();
+    };
+    private final List<View> navigationActions = new ArrayList<>();
     private ScreenController.Options options = new ScreenController.Options();
     private SharedPreferences prefs;
     private String targetDescription = "";
@@ -62,10 +72,14 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         setTitle("远程控制");
         prefs = getSharedPreferences(RemoteSettingsView.PREFERENCES, MODE_PRIVATE);
         readSettings();
-        AdbSession session = BridgeRuntime.session();
+        session = BridgeRuntime.session();
+        if (session != null && (session.state() == AdbSession.State.CLOSED || session.state() == AdbSession.State.FAILED)) {
+            finish(); // The parent owns the single reconnect decision.
+            return;
+        }
         if (session == null || session.state() != AdbSession.State.CONNECTED) {
-            new AlertDialog.Builder(this).setTitle("未连接设备").setMessage("请先在连接页选择并授权目标设备。")
-                    .setPositiveButton("返回", (d, w) -> finish()).setOnCancelListener(d -> finish()).show();
+            ownDialog(new AlertDialog.Builder(this).setTitle("未连接设备").setMessage("请先在连接页选择并授权目标设备。")
+                    .setPositiveButton("返回", (d, w) -> finish()).setOnCancelListener(d -> finish()).show());
             return;
         }
         targetDescription = session.target();
@@ -114,7 +128,8 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         TextView v = new TextView(this); v.setText(text); v.setTextSize(sp); v.setTextColor(Ui.ink(this)); v.setPadding(dp(12), dp(8), dp(12), dp(8)); return v;
     }
     private Button button(String text, Runnable action) {
-        Button b = new Button(this); b.setText(text); b.setAllCaps(false); b.setOnClickListener(v -> action.run());
+        Button b = new Button(this); b.setText(text); b.setAllCaps(false); b.setOnClickListener(v -> { if (canControl()) action.run(); });
+        navigationActions.add(b);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
         b.setMinHeight(dp(48));
@@ -149,6 +164,7 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         chromeAppearance.clear();
         status = null;
         screenshotAction = fullscreenAction = null;
+        navigationActions.clear();
         LinearLayout outer = column(); root.addView(outer, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout toolbar = toolbar("远程控制", this::settingsNavigation, true);
         addToolbarAction(toolbar, toolbarIcon(Icon.HELP, "帮助", this::help));
@@ -171,22 +187,22 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         readSettings();
         options.turnScreenOff = options.turnScreenOff && !options.compatibility; saveSettings();
         if (options.turnScreenOff || options.stayAwake) {
-            new AlertDialog.Builder(this).setTitle("确认远控设置").setMessage("目标：" + targetDescription + "\n会话中将按设置改变目标物理屏幕/保持唤醒状态。正常退出时服务端尝试恢复；断线或系统限制可能影响恢复。")
-                    .setNegativeButton("取消", null).setPositiveButton("连接", (d, w) -> { if (!viewing) showScreen(); }).show();
+            ownDialog(new AlertDialog.Builder(this).setTitle("确认远控设置").setMessage("目标：" + targetDescription + "\n会话中将按设置改变目标物理屏幕/保持唤醒状态。正常退出时服务端尝试恢复；断线或系统限制可能影响恢复。")
+                    .setNegativeButton("取消", null).setPositiveButton("连接", (d, w) -> { if (!viewing) showScreen(); }).show());
         } else showScreen();
     }
     private void settingsNavigation() {
-        new AlertDialog.Builder(this).setTitle("当前设备：" + targetDescription)
+        ownDialog(new AlertDialog.Builder(this).setTitle("当前设备：" + targetDescription)
                 .setItems(new String[]{"返回设备管理", "高级设置", "控制帮助"}, (d, which) -> {
                     if (which == 0) finish(); else if (which == 1) advanced(); else help();
-                }).setNegativeButton("取消", null).show();
+                }).setNegativeButton("取消", null).show());
     }
     private void settingsMenu(View anchor) {
         PopupMenu menu = new PopupMenu(this, anchor);
         menu.getMenu().add(0, 0, 0, "高级设置"); menu.getMenu().add(0, 1, 1, "当前设备"); menu.getMenu().add(0, 2, 2, "开源组件");
         menu.setOnMenuItemClickListener(item -> {
             if (item.getItemId() == 0) advanced();
-            else if (item.getItemId() == 1) new AlertDialog.Builder(this).setTitle("当前设备").setMessage(targetDescription).setPositiveButton("确定", null).show();
+            else if (item.getItemId() == 1) ownDialog(new AlertDialog.Builder(this).setTitle("当前设备").setMessage(targetDescription).setPositiveButton("确定", null).show());
             else provenance();
             return true;
         }); menu.show();
@@ -280,7 +296,7 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         addToolbarAction(bar, fullscreenAction);
         addToolbarAction(bar, toolbarIcon(Icon.MORE, "更多选项", this::sessionMenu));
         screen.addView(bar);
-        updateScreenshotAction();
+        updateControlAvailability();
         status = label("正在准备显示区域…", 12);
         status.setSingleLine(true);
         status.setEllipsize(TextUtils.TruncateAt.END);
@@ -407,8 +423,19 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         return row;
     }
     private void sessionMenu() {
-        String[] items = {"重新连接", "输入文本", "本机显示方向", "旋转目标屏幕", "目标物理屏幕", "连接参数", "控制帮助"};
-        new AlertDialog.Builder(this).setTitle("远程控制").setItems(items, (d, which) -> {
+        String[] items = {"重新投屏", "输入文本", "本机显示方向", "旋转目标屏幕", "目标物理屏幕", "连接参数", "控制帮助"};
+        ArrayAdapter<String> actions = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, items) {
+            @Override public boolean areAllItemsEnabled() { return false; }
+            @Override public boolean isEnabled(int i) { return i == 1 ? canControl() : (i != 3 && i != 4) || (canControl() && !options.compatibility); }
+            @Override public View getView(int i, View view, ViewGroup parent) {
+                View row = super.getView(i, view, parent);
+                row.setEnabled(isEnabled(i));
+                row.setAlpha(row.isEnabled() ? 1f : .45f);
+                return row;
+            }
+        };
+        ownDialog(new AlertDialog.Builder(this).setTitle("远程控制").setAdapter(actions, (d, which) -> {
+            if (!actions.isEnabled(which)) return;
             switch (which) {
                 case 0: reconnect(); break;
                 case 1: inputText(); break;
@@ -419,32 +446,52 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
                 case 6: help(); break;
                 default: break;
             }
-        }).show();
+        }).show());
+    }
+    private boolean connected() {
+        return session != null && session == BridgeRuntime.session() && session.state() == AdbSession.State.CONNECTED;
+    }
+    private boolean canControl() {
+        return viewing && resumed && firstFrame && controller.running() && connected();
+    }
+    private void leaveDisconnected() {
+        if (isFinishing() || isDestroyed()) return;
+        viewing = false;
+        firstFrame = false;
+        pointers.clear();
+        compatibleGesture = false;
+        controller.stop();
+        updateControlAvailability();
+        finish();
     }
     private void reconnect() {
+        if (!connected()) { leaveDisconnected(); return; }
         releasePointers();
         controller.stop();
         exporting = false;
-        updateScreenshotAction();
+        updateControlAvailability();
         startIfReady();
     }
     private void showStatusDetails() {
         AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("投屏状态")
                 .setMessage(status.getText()).setPositiveButton("关闭", null);
-        if (statusError && !controller.running()) dialog.setNeutralButton("重新连接", (d, w) -> reconnect());
-        dialog.show();
+        if (statusError && !controller.running()) {
+            dialog.setNeutralButton("重新投屏", (d, w) -> reconnect());
+            dialog.setNegativeButton("连接参数", (d, w) -> showSettings());
+        }
+        ownDialog(dialog.show());
     }
     private void advanced() { RemoteSettingsView.showAdvanced(this); }
     private void chooseOrientation() {
-        new AlertDialog.Builder(this).setTitle("本机显示方向").setSingleChoiceItems(new String[]{"跟随系统", "竖屏", "横屏"}, orientationIndex, (d, w) -> {
+        ownDialog(new AlertDialog.Builder(this).setTitle("本机显示方向").setSingleChoiceItems(new String[]{"跟随系统", "竖屏", "横屏"}, orientationIndex, (d, w) -> {
             orientationIndex = w; saveSettings(); applyOrientation(); d.dismiss();
-        }).setNegativeButton("取消", null).show();
+        }).setNegativeButton("取消", null).show());
     }
     private void applyOrientation() { setRequestedOrientation(orientationIndex == 1 ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : orientationIndex == 2 ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED); }
     private void choosePower() {
         if (options.compatibility) { onError("兼容模式不支持独立熄屏控制"); return; }
-        new AlertDialog.Builder(this).setTitle("目标物理屏幕").setMessage("只改变物理屏幕显示，继续投屏；正常退出时尝试恢复。")
-                .setNegativeButton("取消", null).setNeutralButton("点亮", (d,w) -> controller.screenPower(true)).setPositiveButton("熄灭", (d,w) -> controller.screenPower(false)).show();
+        ownDialog(new AlertDialog.Builder(this).setTitle("目标物理屏幕").setMessage("只改变物理屏幕显示，继续投屏；正常退出时尝试恢复。")
+                .setNegativeButton("取消", null).setNeutralButton("点亮", (d,w) -> { if (canControl()) controller.screenPower(true); }).setPositiveButton("熄灭", (d,w) -> { if (canControl()) controller.screenPower(false); }).show());
     }
     private void help() { RemoteSettingsView.showHelp(this); }
     private void inputText() {
@@ -453,20 +500,20 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         CheckBox paste = check("粘贴（覆盖目标剪贴板，可发送中文）", false); paste.setEnabled(!options.compatibility); layout.addView(paste);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("输入文本").setView(layout).setNegativeButton("取消", null).setPositiveButton("发送", null).create();
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (!canControl()) { input.setError("请等待投屏恢复"); return; }
             try { if (paste.isChecked()) controller.pasteText(input.getText().toString()); else controller.text(input.getText().toString()); dialog.dismiss(); }
             catch (RuntimeException e) { input.setError(e.getMessage()); }
-        })); dialog.show();
+        })); dialog.show(); ownDialog(dialog);
     }
     private void captureExport() {
-        if (screenshotBusy()) return;
+        if (screenshotBusy() || !canControl()) return;
         exporting = true;
-        updateScreenshotAction();
-        onStatus("正在获取 PNG 截图…");
+        updateControlAvailability();
         controller.capture((png, error) -> {
             exporting = false;
             if (error != null) {
-                updateScreenshotAction();
-                onError(error);
+                updateControlAvailability();
+                screenshotError("获取截图失败：" + error);
                 return;
             }
             if (ScreenshotStore.hasDirectory(this)) {
@@ -474,23 +521,28 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
                 return;
             }
             exportPng = png;
-            updateScreenshotAction();
+            updateControlAvailability();
             Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/png")
                     .putExtra(Intent.EXTRA_TITLE, "金甲虫ADB助手截图-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".png");
             try { startActivityForResult(save, EXPORT_PNG); }
             catch (RuntimeException e) {
                 exportPng = null;
-                updateScreenshotAction();
-                onError("无法打开系统保存位置：" + e.getMessage());
+                updateControlAvailability();
+                screenshotError("无法打开系统保存位置：" + e.getMessage());
             }
         });
     }
+    private void screenshotError(String detail) {
+        Toast.makeText(getApplicationContext(), detail, Toast.LENGTH_LONG).show();
+    }
     private boolean screenshotBusy() { return exporting || savingScreenshot || exportPng != null; }
-    private void updateScreenshotAction() {
+    private void updateControlAvailability() {
+        boolean ready = canControl();
+        for (View action : navigationActions) action.setEnabled(ready);
         if (screenshotAction == null) return;
         boolean busy = screenshotBusy();
-        screenshotAction.setEnabled(!busy);
-        screenshotAction.setAlpha(busy ? 0.45f : 1f);
+        screenshotAction.setEnabled(ready && !busy);
+        screenshotAction.setAlpha(ready && !busy ? 1f : 0.45f);
         screenshotAction.setContentDescription(busy ? "正在处理截图" : "保存截图");
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
@@ -503,14 +555,13 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
                 writeScreenshot(png, data.getData());
                 return;
             }
-            onError("截图已在页面重建后失效，请重新保存");
+            screenshotError("截图已在页面重建后失效，请重新保存");
         }
-        updateScreenshotAction();
+        updateControlAvailability();
     }
     private void writeScreenshot(byte[] png, Uri destination) {
         savingScreenshot = true;
-        updateScreenshotAction();
-        onStatus("正在保存截图…");
+        updateControlAvailability();
         new Thread(() -> {
             String error = null;
             try {
@@ -525,22 +576,15 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
             }
             String failure = error;
             runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
                 savingScreenshot = false;
-                updateScreenshotAction();
-                if (failure != null) onError(failure);
-                else {
-                    if (!statusError) {
-                        if (firstFrame) showFrameStatus();
-                        else onStatus("截图已保存");
-                    }
-                    Toast.makeText(this, "截图已保存", Toast.LENGTH_SHORT).show();
-                }
+                if (!isFinishing() && !isDestroyed()) updateControlAvailability();
+                if (failure != null) screenshotError(failure);
+                else Toast.makeText(getApplicationContext(), "截图已保存", Toast.LENGTH_SHORT).show();
             });
         }, "jinjiachong-png-export").start();
     }
     private boolean touch(View v, android.view.MotionEvent e) {
-        if (!viewing || frameWidth == 0 || frameHeight == 0 || !controller.running()) return true;
+        if (!canControl() || frameWidth == 0 || frameHeight == 0) return true;
         int action = e.getActionMasked(), index = e.getActionIndex();
         if (options.compatibility) {
             if (action == android.view.MotionEvent.ACTION_DOWN) { startPoint = point(e, 0); downAt = SystemClock.uptimeMillis(); compatibleGesture = startPoint != null; multiplePointers = false; }
@@ -576,8 +620,10 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
     }
     private void startIfReady() {
         if (!resumed || !viewing || controller == null || controller.running()) return;
+        if (!connected()) { leaveDisconnected(); return; }
         if (!options.compatibility && (surface == null || !surface.isValid())) return;
         frameWidth = frameHeight = 0; firstFrame = false;
+        updateControlAvailability();
         onStatus(options.compatibility ? "正在获取首张截图…" : "正在连接 H.264 投屏…");
         if (screenshot != null) screenshot.setImageDrawable(null);
         if (shownBitmap != null) { shownBitmap.recycle(); shownBitmap = null; }
@@ -589,9 +635,16 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         updateStatusColor();
     }
     @Override public void onError(String error) {
-        statusError = true;
+        if (!connected()) { leaveDisconnected(); return; }
         String detail = error == null ? "远控失败" : error;
-        if (status != null) status.setText("错误：" + detail);
+        if (!viewing || controller.running() || statusError) {
+            Toast.makeText(this, detail, Toast.LENGTH_LONG).show();
+            return;
+        }
+        firstFrame = false;
+        updateControlAvailability();
+        statusError = true;
+        if (status != null) status.setText("投屏中断，点此重试 · " + detail);
         updateStatusColor();
         Toast.makeText(this, detail, Toast.LENGTH_LONG).show();
     }
@@ -605,11 +658,11 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
     @Override public void onVideoSize(int width, int height) {
         boolean resized = updateSize(width, height);
         resizeVideo();
-        if (resized && firstFrame && !statusError && !screenshotBusy()) showFrameStatus();
+        if (resized && firstFrame && !statusError) showFrameStatus();
     }
     private void frameDisplayed(boolean resized) {
-        if ((!firstFrame || resized) && !statusError && !screenshotBusy()) showFrameStatus();
-        firstFrame = true;
+        if ((!firstFrame || resized) && !statusError) showFrameStatus();
+        if (!firstFrame) { firstFrame = true; updateControlAvailability(); }
     }
     private void showFrameStatus() {
         onStatus((options.compatibility ? "兼容截图" : "H.264 投屏") + " · " + frameWidth + " × " + frameHeight);
@@ -637,7 +690,7 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
     }
     @Override public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) { if (surface != null) surface.release(); activeTexture = texture; surface = new Surface(texture); startIfReady(); }
     @Override public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) { }
-    @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) { if (texture == activeTexture) { if (controller != null) controller.stop(); disposeSurface(); } return true; }
+    @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) { if (texture == activeTexture) { if (controller != null) controller.stop(); firstFrame = false; updateControlAvailability(); disposeSurface(); } return true; }
     @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {
         if (!firstFrame && texture == activeTexture && viewing && resumed
                 && frameWidth > 0 && frameHeight > 0 && controller.running()) frameDisplayed(false);
@@ -656,20 +709,38 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         applyFullscreen(fullScreen);
     }
     @Override public void onWindowFocusChanged(boolean hasFocus) { super.onWindowFocusChanged(hasFocus); if (hasFocus && viewing) applyFullscreen(fullScreen); }
-    @Override protected void onResume() { super.onResume(); resumed = true; startIfReady(); }
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        if (controller == null) return;
+        BridgeRuntime.get().observeSessionLoss(sessionLoss);
+        if (!connected()) { leaveDisconnected(); return; }
+        startIfReady();
+    }
     @Override protected void onPause() {
         resumed = false;
+        BridgeRuntime.get().stopObservingSessionLoss(sessionLoss);
         releasePointers();
         exporting = false;
-        updateScreenshotAction();
+        updateControlAvailability();
         if (controller != null) controller.stop();
         super.onPause();
     }
-    @Override protected void onDestroy() { if (controller != null) controller.close(); disposeSurface(); if (shownBitmap != null) { if (screenshot != null) screenshot.setImageDrawable(null); shownBitmap.recycle(); shownBitmap = null; } super.onDestroy(); }
+    @Override protected void onDestroy() {
+        for (android.app.Dialog dialog : new ArrayList<>(dialogs)) dialog.dismiss();
+        if (controller != null) controller.close();
+        disposeSurface();
+        if (shownBitmap != null) {
+            if (screenshot != null) screenshot.setImageDrawable(null);
+            shownBitmap.recycle();
+            shownBitmap = null;
+        }
+        super.onDestroy();
+    }
     @Override protected void onSaveInstanceState(Bundle out) { out.putBoolean("viewing", viewing); super.onSaveInstanceState(out); }
     @Override public void onBackPressed() { if (viewing) confirmExit(); else super.onBackPressed(); }
-    private void confirmExit() { new AlertDialog.Builder(this).setTitle("退出远程控制？").setMessage("将停止投屏并释放控制会话，ADB 连接仍可用于其他功能。")
-            .setNegativeButton("取消", null).setPositiveButton("退出", (d,w) -> { viewing = false; releasePointers(); controller.stop(); finish(); }).show(); }
+    private void confirmExit() { ownDialog(new AlertDialog.Builder(this).setTitle("退出远程控制？").setMessage("将停止投屏并释放控制会话，ADB 连接仍可用于其他功能。")
+            .setNegativeButton("取消", null).setPositiveButton("退出", (d,w) -> { viewing = false; releasePointers(); controller.stop(); finish(); }).show()); }
     private void setResolution() { options.shortSide = resolutionIndex > 1 ? new int[]{1080,720,540,360}[resolutionIndex-2] : 0; options.maxDimension = resolutionIndex == 0 ? 0 : 1920; }
     private void readSettings() {
         resolutionIndex = Math.max(0,Math.min(5,prefs.getInt("resolution",0))); setResolution(); options.bitRate = prefs.getInt("bitrate",8000000);

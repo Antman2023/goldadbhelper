@@ -46,7 +46,9 @@ public final class AndroidFileAccess {
             }
             // KitKat exposes neither O_CLOEXEC nor O_DIRECTORY. fcntl(F_SETFD) and
             // fstat's directory predicate provide their required effects without guessed flags.
-            int atomicCloseOnExec = optionalConstant(constants, "O_CLOEXEC");
+            // O_CLOEXEC is public from API 27. Os.fcntlInt only became public at
+            // API 30, so even looking it up can fail on Android 9 and 10.
+            int atomicCloseOnExec = sdk >= 27 ? constant(constants, "O_CLOEXEC") : optionalConstant(constants, "O_CLOEXEC");
             readFlags = constant(constants, "O_RDONLY") | atomicCloseOnExec
                     | constant(constants, "O_NOFOLLOW") | constant(constants, "O_NONBLOCK");
             createFlags = constant(constants, "O_CREAT") | constant(constants, "O_EXCL")
@@ -63,7 +65,8 @@ public final class AndroidFileAccess {
             fsync = os.getMethod("fsync", FileDescriptor.class); close = os.getMethod("close", FileDescriptor.class);
             lseek = os.getMethod("lseek", FileDescriptor.class, long.class, int.class);
             mkdir = os.getMethod("mkdir", String.class, int.class); remove = os.getMethod("remove", String.class);
-            fcntl = os.getMethod(legacyFcntl ? "fcntlLong" : "fcntlInt", FileDescriptor.class, int.class, legacyFcntl ? long.class : int.class);
+            fcntl = atomicCloseOnExec != 0 ? null : os.getMethod(legacyFcntl ? "fcntlLong" : "fcntlInt",
+                    FileDescriptor.class, int.class, legacyFcntl ? long.class : int.class);
         } catch (ReflectiveOperationException | LinkageError e) {
             throw new IOException("This Android build does not expose safe kernel-backed file operations", e);
         }
@@ -88,8 +91,10 @@ public final class AndroidFileAccess {
     private FileDescriptor open(String path, int flags, int mode, boolean directory) throws IOException {
         FileDescriptor fd = (FileDescriptor) call(open, path, flags, mode);
         try {
-            if (legacyFcntl) call(fcntl, fd, setFd, (long) closeOnExec);
-            else call(fcntl, fd, setFd, closeOnExec);
+            if (fcntl != null) {
+                if (legacyFcntl) call(fcntl, fd, setFd, (long) closeOnExec);
+                else call(fcntl, fd, setFd, closeOnExec);
+            }
             if (directory && !fstat(fd).directory) throw new IOException("Not a directory: " + path);
             return fd;
         } catch (IOException | RuntimeException failure) {

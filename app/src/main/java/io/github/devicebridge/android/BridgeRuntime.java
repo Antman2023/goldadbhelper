@@ -21,6 +21,9 @@ public final class BridgeRuntime extends Application {
         if(expected!=null&&expected!=next){expected.setListener(null);CLOSERS.execute(expected::close);}
         return true;
     }
+    // Main thread only. Keep completed transfers across Activity recreation until acknowledged.
+    final Deque<TransferBatch> transfers = new ArrayDeque<>();
+    Runnable transferListener;
     private String active;private final List<String> pendingReports=new ArrayList<>();
     public synchronized void report(String message){pendingReports.add(message);}
     public synchronized String takeReports(){String s=String.join("\n\n",pendingReports);pendingReports.clear();return s;}

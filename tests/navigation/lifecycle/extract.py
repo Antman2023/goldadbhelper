@@ -42,6 +42,7 @@ assert 'cancelScopedWork();' in block(main_activity, '@Override protected void o
 markers = ['private static final class ModulePage', 'private void invalidateFileModule()',
            'private interface ScopedJob<T>', 'private void cancelScopedWork()',
            'private void finishScopedWork(', 'private <T> void workScoped(',
+           'private static final class Reconnect', 'private static String connectionFailure(', 'private void connected(',
            'private static boolean connectionLost(', 'private void onSessionLost(',
            'private void offerReconnect(', 'private void resolveReconnect(',
            '@Override boolean hasPendingAppearanceChange()', '@Override boolean canRecreateForAppearance()',
@@ -62,7 +63,7 @@ assert 'uiMode' in activity.attrib[android + 'configChanges'].split('|'), 'Remot
 screen_markers = ['private static final class FloatingPosition',
                   '@Override public void onConfigurationChanged(', '@Override boolean canRecreateForAppearance()',
                   'private void updateChromeAppearance()', 'private void updateStatusColor()',
-                  'private boolean screenshotBusy()', 'private void updateScreenshotAction()']
+                  'private boolean canControl()', 'private boolean screenshotBusy()', 'private void updateControlAvailability()']
 template = (root / 'tests/navigation/lifecycle/ScreenAppearanceTests.java.template').read_text()
 template = template.replace('/* SCREEN_FRAGMENTS */', '\n'.join(block(screen, marker) for marker in screen_markers))
 template = template.replace('/* SETTINGS_FRAGMENT */', block(settings, 'void applyAppearance()'))

@@ -11,10 +11,35 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
         dialog.setOnDismissListener(d->{
             ownedDialogs.remove(dialog);
             if(hasPendingAppearanceChange())BridgeRuntime.UI.post(this::refreshAppearance);
+            if(!BridgeRuntime.get().transfers.isEmpty())BridgeRuntime.UI.post(transferListener);
         });
     }
     private final Consumer<AdbSession> sessionLossListener=this::onSessionLost;
     private AdbSession pendingReconnect;
+    private Reconnect reconnectPage, usbRetry;
+    private boolean restoringDirectory;
+    // Only the live session owns its USB identity. A bus path may be reused after detach.
+    private static final Map<AdbSession,String> usbIds = new WeakHashMap<>();
+    private static final class Reconnect {
+        final AdbSession lost;
+        final int page;
+        final String directory;
+        Reconnect(AdbSession lost, int page, String path) {
+            this.lost = lost;
+            this.page = page;
+            directory = page == 3 ? path : null;
+        }
+        boolean matches(AdbSession next) {
+            if (page < 0 || next.state() != AdbSession.State.CONNECTED
+                    || lost.isHostServer() != next.isHostServer() || !lost.banner().equals(next.banner())) return false;
+            if (lost.target().startsWith("USB ")) {
+                String id = usbIds.get(lost);
+                return id != null && id.equals(usbIds.get(next));
+            }
+            return lost.target().equals(next.target())
+                    && (!lost.requiresEncryptedReconnect() || next.isEncrypted());
+        }
+    }
     private AlertDialog reconnectDialog;
     private boolean resumed;
     private boolean renderedDark;
@@ -43,22 +68,23 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
         final AdbSession session;final Bundle values;final ModuleScrollState[] scroll;final TerminalTranscript.Text transcript;
         RotationState(AdbSession session,Bundle values,ModuleScrollState[] scroll,TerminalTranscript.Text transcript){this.session=session;this.values=values;this.scroll=scroll;this.transcript=transcript;}
     }
-    private List<SyncClient.Entry> pendingDownloads;private AdbSession pendingTarget;private String pendingRemoteDirectory;private String pendingPickerId;private String pendingUsbName;private int pendingUsbGeneration=-1;private int pendingInstallGeneration=-1;
+    private List<SyncClient.Entry> pendingDownloads;private AdbSession pendingTarget;private String pendingRemoteDirectory;private String pendingPickerId;private int pendingPickerGeneration=-1;private String pendingUsbName;private int pendingUsbGeneration=-1;private int pendingInstallGeneration=-1;
     private final BroadcastReceiver usbReceiver=new BroadcastReceiver(){public void onReceive(Context c,Intent i){
         UsbDevice device=i.getParcelableExtra(UsbManager.EXTRA_DEVICE);if(device==null)return;
         if("io.github.devicebridge.USB_PERMISSION".equals(i.getAction())){
             if(!device.getDeviceName().equals(pendingUsbName))return;
             boolean current=pendingUsbGeneration==generation;
             pendingUsbName=null;pendingUsbGeneration=-1;
+            Reconnect retry=usbRetry;usbRetry=null;
             if(current){
-                if(i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED,false))connectUsb(device);
+                if(i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED,false))connectUsb(device,retry);
                 else Ui.message(MainActivity.this,"USB授权被拒绝","未连接设备。可重新选择设备并授权。");
             }
             BridgeRuntime.UI.post(MainActivity.this::refreshAppearance);
         }
         else if(UsbManager.ACTION_USB_DEVICE_DETACHED.equals(i.getAction())){
             if(device.getDeviceName().equals(pendingUsbName)){
-                pendingUsbName=null;pendingUsbGeneration=-1;
+                pendingUsbName=null;pendingUsbGeneration=-1;usbRetry=null;
                 BridgeRuntime.UI.post(MainActivity.this::refreshAppearance);
             }
             String target="USB "+device.getDeviceName();
@@ -75,10 +101,14 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
             pendingRotation=(RotationState)retained;page=pendingRotation.values.getInt("page",0);
         }else if(saved!=null)page=saved.getInt("page",-1);
         AdbSession session=BridgeRuntime.session();
+        if(retained instanceof Reconnect && ((Reconnect)retained).lost==session){reconnectPage=(Reconnect)retained;pendingReconnect=session;}
         boolean restoreConnections=page<0&&saved!=null&&saved.containsKey("page");
         if(!restoreConnections&&session!=null&&session.state()==AdbSession.State.CONNECTED)showDevice(Math.max(0,page));
         else{
-            if(connectionLost(session)&&(page>=0||(saved!=null&&saved.getBoolean("reconnect_pending"))))pendingReconnect=session;
+            if(connectionLost(session)&&(page>=0||(saved!=null&&saved.getBoolean("reconnect_pending")))){
+                pendingReconnect=session;
+                if(reconnectPage==null && page>=0)reconnectPage=new Reconnect(session,page,saved!=null?saved.getString("path","/sdcard"):path);
+            }
             showConnections();
         }
         if(!prefs.getBoolean("policy_v1",false))new AlertDialog.Builder(this).setTitle("欢迎使用金甲虫ADB助手").setMessage("金甲虫ADB助手是独立开发的设备管理工具。仅管理你拥有或获准管理的设备。ADB可读取和修改设备数据；删除、清除数据、刷写等可能造成不可恢复损失。连接密钥只保存在本机私有目录，配对码不保存，不接入原应用的账号、授权或付费服务。\n\n当前为开发验证版，功能与兼容性仍在逐项测试。").setCancelable(false).setNegativeButton("拒绝并退出",(d,w)->finish()).setPositiveButton("同意并继续",(d,w)->prefs.edit().putBoolean("policy_v1",true).apply()).show();
@@ -107,12 +137,13 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
     }
     private void layout(String heading){generation++;root=new CollapsingRoot(this);root.setBackgroundColor(Ui.page(this));Ui.inset(this,root);setContentView(root);bar=Ui.row(this);bar.setPadding(Ui.dp(this,4),0,Ui.dp(this,4),0);bar.addView(new IconView(this,IconView.Kind.MENU,Ui.muted(this),"打开导航菜单",this::navigation),new LinearLayout.LayoutParams(Ui.dp(this,48),Ui.dp(this,56)));title=Ui.text(this,heading,22);Ui.expanded(bar,title);if(page!=0)bar.addView(new IconView(this,IconView.Kind.MORE,Ui.muted(this),"更多选项",this::menu),new LinearLayout.LayoutParams(Ui.dp(this,44),Ui.dp(this,56)));root.addView(bar);content=Ui.col(this);Ui.fill(root,content);}
     private void navigation(){if(page<0){menu();return;}final Dialog drawer=new Dialog(this);LinearLayout panel=Ui.col(this);panel.setBackgroundColor(Ui.surface(this));AdbSession session=BridgeRuntime.session();TextView header=Ui.text(this,session==null?"设备":session.target(),20);header.setTextColor(Ui.accent(this));header.setPadding(Ui.dp(this,18),Ui.dp(this,42),Ui.dp(this,18),Ui.dp(this,26));panel.addView(header);panel.addView(Ui.divider(this));String[] values=new String[10];System.arraycopy(TABS,0,values,0,7);values[7]="设置";values[8]="离开设备";values[9]="断开设备";ListView list=new ListView(this);list.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_list_item_activated_1,values));list.setChoiceMode(ListView.CHOICE_MODE_SINGLE);list.setItemChecked(page,true);list.setOnItemClickListener((a,v,w,id)->{if(w<7){selectModule(w);list.setItemChecked(w,true);return;}drawer.dismiss();if(w==7)startActivity(new Intent(this,SettingsActivity.class));else if(w==8)showConnections();else{if(session!=null)BridgeRuntime.get().disconnect(session);showConnections();}});Ui.fill(panel,list);drawer.setContentView(panel);Window window=drawer.getWindow();if(window!=null){window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Ui.surface(this)));window.setGravity(Gravity.START|Gravity.TOP);window.setLayout(Ui.dp(this,290),-1);}drawer.show();ownDialog(drawer);if(window!=null)window.setLayout(Ui.dp(this,290),-1);}
-    private ExternalAdbController externalAdbController(){
+    private ExternalAdbController externalAdbController(){return externalAdbController(null);}
+    private ExternalAdbController externalAdbController(Reconnect retry){
         final int homeGeneration=generation;
         return new ExternalAdbController(this,new ExternalAdbController.Host(){
             public boolean current(){return page<0&&generation==homeGeneration&&!isFinishing()&&!isDestroyed();}
             public <T> void run(String heading,ExternalAdbController.Job<T> job,Consumer<T> done){if(current())workScoped(heading,job::run,done);}
-            public void open(AdbSession session){if(!current()){BridgeRuntime.CLOSERS.execute(session::close);return;}BridgeRuntime.get().add(session);showDevice(prefs.getInt("default_page",0));}
+            public void open(AdbSession session){if(!current()){BridgeRuntime.CLOSERS.execute(session::close);return;}BridgeRuntime.get().add(session);connected(session,retry);}
             public void refreshHome(){if(current())showConnections();}
             public void chooseUsb(){if(current())MainActivity.this.chooseUsb();}
         });
@@ -130,8 +161,9 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
     }
     private static String stateText(AdbSession.State s){switch(s){case CONNECTED:return "已连接 · 点击进入";case AUTHENTICATING:return "等待目标设备授权";case CONNECTING:return "连接中";case FAILED:return "连接失败";default:return "已断开";}}
     private static String[] endpoint(String value){String v=value.trim().replace('：',':');if(v.isEmpty()||v.indexOf(' ')>=0||v.indexOf('/')>=0)throw new IllegalArgumentException("请输入有效地址");String host,port="5555";if(v.startsWith("[")){int at=v.indexOf(']');if(at<0)throw new IllegalArgumentException("IPv6地址需用[]括起");host=v.substring(1,at);if(at+1<v.length()){if(v.charAt(at+1)!=':')throw new IllegalArgumentException("地址无效");port=v.substring(at+2);}}else{int a=v.indexOf(':'),b=v.lastIndexOf(':');if(a>=0&&a==b){host=v.substring(0,a);port=v.substring(a+1);}else host=v;}int p=Integer.parseInt(port);if(host.isEmpty()||p<1||p>65535)throw new IllegalArgumentException("地址或端口无效");return new String[]{host,port};}
-    private void connectTcp(String address){connectTcp(address,false);}
-    private void connectTcp(String address,boolean requireTls){
+    private void connectTcp(String address){connectTcp(address,false,null);}
+    private void connectTcp(String address,boolean requireTls,Reconnect retry){
+        if(page>=0||!scopes.isEmpty())return;
         final String[] ep;
         try{ep=endpoint(address);}catch(Exception e){Ui.message(this,"地址无效",e.getMessage());return;}
         String host=ep[0],label=host+":"+ep[1];
@@ -140,28 +172,68 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
         for(AdbSession session:BridgeRuntime.get().sessions()){
             if(session.target().equals(label)&&session.state()==AdbSession.State.CONNECTED
                     &&(!encryptedOnly||session.isEncrypted())&&BridgeRuntime.get().select(session)){
-                showDevice(prefs.getInt("default_page",0));
+                connected(session,retry);
                 return;
             }
         }
-        workScoped("连接 "+label,scope->{
-            scope.checkActive();
+        connectSession(label, retry, address, scope -> {
             Transport transport=scope.own(createTcpTransport(host,port));
-            AdbSession session=scope.own(new AdbSession(transport,BridgeRuntime.get().identity(),
-                    (state,detail)->BridgeRuntime.UI.post(()->{
-                        if(!scope.isCancelled()&&!isDestroyed()&&status!=null&&page<0)status.setText(stateText(state));
-                    })));
+            AdbSession session=scope.own(new AdbSession(transport,BridgeRuntime.get().identity(),null));
             if(encryptedOnly)session.requireEncryption();
+            handshake(session,scope);
+            scope.release(transport);
+            return session;
+        });
+    }
+    private void handshake(AdbSession session,OperationScope scope)throws IOException{
+        session.setListener((state,detail)->BridgeRuntime.UI.post(()->{
+            ProgressDialog dialog=progressDialogs.get(scope);
+            if(dialog==null||scope.isCancelled()||isDestroyed()||page>=0)return;
+            String message=(state==AdbSession.State.CONNECTED?"已连接":stateText(state))+" · "+session.target();
+            dialog.setMessage(message);
+        }));
+        try{session.connect();scope.checkActive();}
+        finally{session.setListener(null);}
+    }
+    private void connectSession(String label,Reconnect retry,String address,ScopedJob<AdbSession> job){
+        workScoped("正在连接 "+label,scope->{
             try{
-                session.connect();scope.checkActive();session.setListener(null);
-                scope.release(transport);scope.release(session);
+                scope.checkActive();
+                AdbSession session=job.call(scope);
+                scope.checkActive();
+                scope.release(session);
                 return session;
-            }catch(Exception e){session.close();throw e;}
+            }catch(Exception e){
+                throw new IOException(connectionFailure(e,address==null),e);
+            }
         },session->{
             BridgeRuntime.get().add(session);
-            saveHistory(address);
-            showDevice(prefs.getInt("default_page",0));
+            if(address!=null)saveHistory(address);
+            connected(session,retry);
         });
+    }
+    private static String connectionFailure(Exception failure,boolean usb){
+        String detail=String.valueOf(failure.getMessage());
+        String lower=detail.toLowerCase(Locale.ROOT);
+        String hint;
+        if(lower.contains("authentication")||lower.contains("unauthorized"))
+            hint="设备未授权，请解锁目标设备并允许 USB 调试。";
+        else if(lower.contains("tls")||lower.contains("ssl"))
+            hint="加密连接失败，请检查无线调试配对状态和连接端口。";
+        else if(lower.contains("timed out")||lower.contains("timeout")||failure instanceof java.net.SocketTimeoutException)
+            hint=usb?"USB 连接超时，请检查数据线和授权提示。":"连接超时，请检查网络、连接端口及目标设备上的授权提示。";
+        else if(usb)hint="USB 设备不可用，请重新插入数据线，检查 OTG 和调试授权。";
+        else if(failure instanceof java.net.ConnectException||lower.contains("refused"))
+            hint="目标拒绝连接，请确认已开启调试并使用连接端口而非配对端口。";
+        else hint="设备离线或地址不可用，请核对地址和网络。";
+        return hint+"\n\n"+detail;
+    }
+    private void connected(AdbSession session,Reconnect retry){
+        if(BridgeRuntime.session()!=session)return;
+        boolean restore=retry!=null&&retry.matches(session);
+        if(session.state()==AdbSession.State.CONNECTED)
+            Toast.makeText(this,restore?"已重新连接":retry==null?"已连接":"未能确认原设备，已打开默认页面",Toast.LENGTH_SHORT).show();
+        showDevice(restore?retry.page:prefs.getInt("default_page",0),restore?retry.directory:null);
     }
     private static boolean connectionLost(AdbSession session){
         if(session==null)return false;
@@ -173,7 +245,9 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
     }
     private void offerReconnect(AdbSession session){
         if(!connectionLost(session)||BridgeRuntime.session()!=session||isFinishing()||isDestroyed())return;
+        if(page>=0&&viewSession==session)reconnectPage=new Reconnect(session,page,path);
         pendingReconnect=session;
+        if(transferResult!=null){transferResult.dismiss();transferResult=null;}
         if(!resumed||reconnectDialog!=null)return;
         if(page>=0||root==null){
             showConnections();
@@ -190,23 +264,47 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
     }
     private void resolveReconnect(AdbSession session,boolean reconnect){
         if(pendingReconnect!=session)return;
-        reconnectDialog=null;pendingReconnect=null;
+        Reconnect retry=reconnectPage!=null&&reconnectPage.lost==session?reconnectPage:null;
+        reconnectPage=null;reconnectDialog=null;pendingReconnect=null;
         if(BridgeRuntime.session()!=session||!BridgeRuntime.get().disconnect(session))return;
         showConnections();
         if(!reconnect)return;
         String target=session.target();
-        if(session.isHostServer())externalAdbController().refresh();
-        else if(target.startsWith("USB "))chooseUsb();
+        if(session.isHostServer())externalAdbController(retry).refresh();
+        else if(target.startsWith("USB "))chooseUsb(retry);
         else{
             int separator=target.lastIndexOf(':');
             String host=target.substring(0,separator);
             String address=host.indexOf(':')>=0?"["+host+"]"+target.substring(separator):target;
-            connectTcp(address,session.requiresEncryptedReconnect());
+            connectTcp(address,session.requiresEncryptedReconnect(),retry);
         }
     }
     private Transport createTcpTransport(String host,int port)throws Exception{return new TlsTcpTransport(host,port,20000);}
-    private void chooseUsb(){UsbManager m=(UsbManager)getSystemService(USB_SERVICE);List<UsbDevice> ds=new ArrayList<>();for(UsbDevice d:m.getDeviceList().values())if(UsbTransport.find(d,1)!=null)ds.add(d);if(ds.isEmpty()){Ui.message(this,"USB设备","没有发现ADB接口。请使用OTG线连接已开启USB调试的设备。");return;}String[] labels=new String[ds.size()];for(int i=0;i<ds.size();i++)labels[i]=ds.get(i).getDeviceName()+" · "+Compatibility.usbProductName(ds.get(i));new AlertDialog.Builder(this).setTitle("选择USB设备").setItems(labels,(x,w)->{UsbDevice d=ds.get(w);if(m.hasPermission(d))connectUsb(d);else{Intent intent=new Intent("io.github.devicebridge.USB_PERMISSION").setPackage(getPackageName());pendingUsbName=d.getDeviceName();pendingUsbGeneration=generation;m.requestPermission(d,PendingIntent.getBroadcast(this,0,intent,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE));}}).show();}
-    private void connectUsb(UsbDevice device){for(AdbSession existing:BridgeRuntime.get().sessions())if(existing.target().equals("USB "+device.getDeviceName())&&existing.state()==AdbSession.State.CONNECTED){BridgeRuntime.get().select(existing.target());showDevice(prefs.getInt("default_page",0));return;}workScoped("连接USB设备",scope->{AdbSession s=scope.own(new AdbSession(new UsbTransport((UsbManager)getSystemService(USB_SERVICE),device),BridgeRuntime.get().identity(),null));try{s.connect();scope.checkActive();scope.release(s);return s;}catch(Exception e){s.close();throw e;}},s->{BridgeRuntime.get().add(s);showDevice(prefs.getInt("default_page",0));});}
+    private void chooseUsb(){chooseUsb(null);}
+    private void chooseUsb(Reconnect retry){final int gen=generation;UsbManager m=(UsbManager)getSystemService(USB_SERVICE);List<UsbDevice> ds=new ArrayList<>();for(UsbDevice d:m.getDeviceList().values())if(UsbTransport.find(d,1)!=null)ds.add(d);if(ds.isEmpty()){Ui.message(this,"USB设备","没有发现ADB接口。请使用OTG线连接已开启USB调试的设备。");return;}String[] labels=new String[ds.size()];for(int i=0;i<ds.size();i++)labels[i]=ds.get(i).getDeviceName()+" · "+Compatibility.usbProductName(ds.get(i));ownDialog(new AlertDialog.Builder(this).setTitle("选择USB设备").setItems(labels,(x,w)->{if(gen!=generation||page>=0)return;UsbDevice d=ds.get(w);if(m.hasPermission(d))connectUsb(d,retry);else{usbRetry=retry;Intent intent=new Intent("io.github.devicebridge.USB_PERMISSION").setPackage(getPackageName());pendingUsbName=d.getDeviceName();pendingUsbGeneration=generation;m.requestPermission(d,PendingIntent.getBroadcast(this,0,intent,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE));}}).show());}
+    private void connectUsb(UsbDevice device,Reconnect retry){
+        if(page>=0||!scopes.isEmpty())return;
+        String label="USB "+device.getDeviceName();
+        for(AdbSession existing:BridgeRuntime.get().sessions()){
+            if(existing.target().equals(label)&&existing.state()==AdbSession.State.CONNECTED&&BridgeRuntime.get().select(existing)){
+                connected(existing,retry);return;
+            }
+        }
+        connectSession(label,retry,null,scope->{
+            Transport transport=scope.own(new UsbTransport((UsbManager)getSystemService(USB_SERVICE),device));
+            AdbSession session=scope.own(new AdbSession(transport,BridgeRuntime.get().identity(),null));
+            handshake(session,scope);
+            try{
+                String serial=Compatibility.usbSerial(device);
+                if(serial!=null&&!serial.trim().isEmpty()){
+                    String id=device.getVendorId()+"/"+device.getProductId()+"/"+serial;
+                    BridgeRuntime.UI.post(()->usbIds.put(session,id));
+                }
+            }catch(RuntimeException unavailable){ /* Optional, never infer identity from bus address. */ }
+            scope.release(transport);
+            return session;
+        });
+    }
     private void pairing(){LinearLayout l=Ui.col(this);l.setPadding(Ui.dp(this,20),0,Ui.dp(this,20),0);EditText address=Ui.edit(this,"配对地址:端口"),code=Ui.edit(this,"6位配对码");code.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);l.addView(code);l.addView(address);l.addView(Ui.text(this,"需要目标设备 Android 11 或更高版本。配对成功后，请返回主页使用无线调试的连接端口手动连接。",13));new AlertDialog.Builder(this).setTitle("无线调试配对").setView(l).setNegativeButton("取消",null).setPositiveButton("配对",(d,w)->guard(()->{String[] ep=endpoint(address.getText().toString());char[] pin=code.getText().toString().toCharArray();code.setText("");Ui.confirm(this,"授权金甲虫ADB助手", "目标："+ep[0]+":"+ep[1]+"\n配对会在目标设备上保存本应用的ADB公钥，允许之后连接。可在目标无线调试设置撤销。",()->workScoped("安全配对",scope->{try(PairingClient client=scope.own(new PairingClient(BridgeRuntime.get().identity()))){scope.checkActive();return client.pair(ep[0],Integer.parseInt(ep[1]),pin,30000);}finally{Arrays.fill(pin,'\0');}},r->{Set<String> hosts=new HashSet<>(prefs.getStringSet("tls_required_hosts",Collections.emptySet()));hosts.add(ep[0]);prefs.edit().putStringSet("tls_required_hosts",hosts).apply();Ui.message(this,"配对完成","设备身份："+r.deviceGuid+"\n请回主界面使用无线调试页面的连接端口建立连接；连接端口通常不同于配对端口。此地址之后要求TLS加密连接。");}),()->Arrays.fill(pin,'\0'));})).show();}
     private void scanNetwork(){Ui.prompt(this,"扫描自有局域网（IPv4 /24前3段，请核对）",LocalNetworkPrefix.suggest(),prefix->{if(!prefix.matches("(?:\\d{1,3}\\.){2}\\d{1,3}")){Ui.message(this,"网段无效",prefix);return;}for(String octet:prefix.split("\\.")){if(Integer.parseInt(octet)>255){Ui.message(this,"网段无效","IPv4每段必须为0–255");return;}}Ui.confirm(this,"扫描局域网", "仅扫描你拥有或获准访问的网络："+prefix+".1–254，端口5555。",()->work("扫描 "+prefix+".0/24",()->{List<String> found=Collections.synchronizedList(new ArrayList<>());ExecutorService pool=Executors.newFixedThreadPool(16);try{List<Future<?>> fs=new ArrayList<>();for(int i=1;i<255;i++){final String ip=prefix+"."+i;fs.add(pool.submit(()->{try(java.net.Socket sock=new java.net.Socket()){sock.connect(new java.net.InetSocketAddress(ip,5555),350);found.add(ip+":5555");}catch(IOException ignored){}}));}for(Future<?> f:fs)f.get();return found;}finally{pool.shutdownNow();}},found->{if(found.isEmpty())Ui.message(this,"扫描结果","没有发现开放的5555端口。Android11+无线调试通常使用随机端口。");else new AlertDialog.Builder(this).setTitle("发现的地址（连接后验证身份）").setItems(found.toArray(new String[0]),(d,w)->connectTcp(found.get(w))).show();}));});}
     private List<String> historyValues(){List<String> a=new ArrayList<>();try{JSONArray j=new JSONArray(prefs.getString("history","[]"));for(int i=0;i<j.length();i++)a.add(j.getString(i));}catch(JSONException ignored){}return a;}
@@ -230,14 +328,17 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
     }
     private void selectModule(int index){if(index<0||index>=TABS.length||index==page||!deviceFrameCurrent()||!scopes.isEmpty())return;modulePager.select(index,true);}
     /** Explicit refresh rebuilds only this module. Tab/drawer selection uses selectModule instead. */
-    private void showDevice(int index){
+    private void showDevice(int index){showDevice(index,null);}
+    private void showDevice(int index,String restoredDirectory){
         index=Math.max(0,Math.min(TABS.length-1,index));final AdbSession session=BridgeRuntime.session();
         if(session==null||session.state()!=AdbSession.State.CONNECTED){
             if(connectionLost(session))offerReconnect(session);else showConnections();
             return;
         }
         if(modulePager==null||viewSession!=session){
-            disposeModules();viewSession=session;page=index;moduleState.bind(session,TABS.length,index);restoreRotation(session);layout(TABS[index]);
+            disposeModules();viewSession=session;page=index;moduleState.bind(session,TABS.length,index);restoreRotation(session);
+            if(index==3&&restoredDirectory!=null){path=restoredDirectory;restoringDirectory=!"/sdcard".equals(path);}
+            layout(TABS[index]);
             root.removeView(content);final CollapsingRoot frame=(CollapsingRoot)root;
             modulePager=new RetainedModulePager(this,TABS.length,new RetainedModulePager.Pages(){
                 public View view(int value){return modulePage(value).view;}
@@ -307,11 +408,13 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
         generation++;moduleState.invalidate();closeTerminal();if(modulePager!=null)modulePager.dispose();modulePager=null;moduleTabs=null;moduleTabIcons=null;
         Arrays.fill(modulePages,null);buildingPage=null;terminal=null;command=null;terminalRenderer=null;
         if(page>=0)cancelScopedWork();
-        path="/sdcard";appSearch="";appSystem=appUser=appEnabled=appDisabled=true;appSort=0;sortMode=0;selected.clear();fileEntries.clear();packages.clear();fileAdapter=null;fileCount=null;fileDataSession=null;appDataSession=null;
+        restoringDirectory=false;path="/sdcard";appSearch="";appSystem=appUser=appEnabled=appDisabled=true;appSort=0;sortMode=0;selected.clear();fileEntries.clear();packages.clear();fileAdapter=null;fileCount=null;fileDataSession=null;appDataSession=null;
         clipboard.clear();clipboardSession=null;clipboardBinding=null;pendingTarget=null;pendingDownloads=null;pendingRemoteDirectory=null;pendingPickerId=null;
         commandHistory.clear();historyIndex=0;restoredCommand="";restoredTerminalText=null;Arrays.fill(restoredScroll,null);
     }
     @Override public Object onRetainNonConfigurationInstance(){
+        if(pendingReconnect!=null)return reconnectPage;
+        if(connectionLost(viewSession)&&viewSession==BridgeRuntime.session())return new Reconnect(viewSession,page,path);
         if(!deviceFrameCurrent())return null;TerminalRenderer.Output output=terminalOutput;if(output!=null)output.flush();Bundle values=new Bundle();
         values.putInt("page",page);values.putString("path",path);values.putStringArrayList("selected",new ArrayList<>(selected));values.putInt("sort",sortMode);
         if(clipboardSession==viewSession&&clipboardBinding!=null){
@@ -378,11 +481,32 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
     }
     private void activation(){List<ActivationPresets.Preset> presets=ActivationPresets.all();String[] labels=new String[presets.size()];for(int i=0;i<labels.length;i++)labels[i]=presets.get(i).name+(presets.get(i).isSupported()?"":" · 待适配");new AlertDialog.Builder(this).setTitle("激活需要ADB权限的应用").setItems(labels,(d,w)->{ActivationPresets.Preset preset=presets.get(w);if(!preset.isSupported()){Ui.message(this,preset.name,preset.unavailableReason+"\n未自动执行历史脚本。官方资料："+preset.sourceUrl);return;}AdbSession target=BridgeRuntime.session();work("检查 "+preset.name,()->{ShellClient sh=new ShellClient(target);ShellClient.Result pkg=sh.run(preset.packageProbeCommand(),15000);ActivationPresets.PackagePresence presence=ActivationPresets.parsePackageProbe(preset,pkg.exitCode,pkg.text(),pkg.error());ActivationPresets.ScriptPresence script=ActivationPresets.ScriptPresence.NOT_REQUIRED;if(!preset.scriptProbeCommand().isEmpty()){ShellClient.Result r=sh.run(preset.scriptProbeCommand(),15000);script=ActivationPresets.parseScriptProbe(r.exitCode,r.text(),r.error());}return preset.buildCommand(presence,script,true);},command->{if(BridgeRuntime.session()!=target){Ui.message(this,"设备已改变","请重新检查当前目标设备。");return;}Ui.confirm(this,"确认激活条件", "目标："+target.target()+"\n应用："+preset.packageName+"\n"+preset.versionScope+"\n\n"+String.join("\n",preset.requiredConditions)+"\n\n"+preset.consequence+"\n\n命令："+command+"\n来源："+preset.sourceUrl,()->work("启动 "+preset.name,()->new ShellClient(target).run(command,60000),result->Ui.message(this,preset.assessShellResult(result.exitCode)==ActivationPresets.ShellOutcome.COMPLETED_SERVICE_UNVERIFIED?"启动命令完成，服务状态待核对":"启动未确认成功",result.text()+result.error()+"\n"+preset.verificationInstructions)));});}).show();}
     private void remote(LinearLayout body){body.addView(new RemoteSettingsView(this,()->startActivity(new Intent(this,ScreenActivity.class).putExtra(RemoteSettingsView.CONNECT_IMMEDIATELY,true))),new LinearLayout.LayoutParams(-1,-1));}
-    private void files(LinearLayout body){LinearLayout pathRow=Ui.row(this);pathRow.setBackgroundColor(Ui.raised(this));TextView location=Ui.text(this,path.endsWith("/")?path:path+"/",15);location.setTextIsSelectable(true);location.setOnClickListener(v->Ui.prompt(this,"转到目录",path,x->guard(()->{path=DeviceCommands.remotePath(x);showDevice(3);})));Ui.expanded(pathRow,location);TextView up=blueAction("返回上一级",()->{path=parent(path);showDevice(3);});LinearLayout.LayoutParams upParams=new LinearLayout.LayoutParams(Ui.dp(this,100),Ui.dp(this,36));upParams.setMargins(0,Ui.dp(this,5),Ui.dp(this,8),Ui.dp(this,5));pathRow.addView(up,upParams);body.addView(pathRow);fileCount=Ui.text(this,"正在读取目录…",12);fileCount.setTextColor(Ui.muted(this));body.addView(fileCount);FrameLayout frame=new FrameLayout(this);Ui.fill(body,frame);ListView list=new RefreshListView(this,()->showDevice(3));list.setDivider(null);list.setDividerHeight(0);frame.addView(list,new FrameLayout.LayoutParams(-1,-1));addFab(frame,this::fileCreateMenu);AdbSession target=viewSession;String directory=path;initialModuleRead("读取目录",()->{try(SyncClient sync=new SyncClient(target,20000)){return sync.list(directory);}},entries->{fileDataSession=target;fileDataGeneration=generation;fileEntries=new ArrayList<>();for(SyncClient.Entry e:entries)if(hidden||!e.name.startsWith("."))fileEntries.add(e);Comparator<SyncClient.Entry> comparator=Comparator.comparing((SyncClient.Entry e)->!e.isDirectory);switch(sortMode){case 1:comparator=comparator.thenComparing(e->extension(e.name)).thenComparing(e->e.name);break;case 2:comparator=comparator.thenComparingLong(e->-e.mtime);break;case 3:comparator=comparator.thenComparingLong(e->-e.size);break;default:comparator=comparator.thenComparing(e->e.name.toLowerCase(Locale.ROOT));}fileEntries.sort(comparator);Set<String> present=new HashSet<>();for(SyncClient.Entry entry:fileEntries)present.add(entry.path);selected.retainAll(present);fileAdapter=new FileEntryAdapter(this,fileEntries,selected);list.setAdapter(fileAdapter);fileCount.setText(fileEntries.isEmpty()?"目录为空":"");fileCount.setVisibility(fileEntries.isEmpty()?View.VISIBLE:View.GONE);if(!selected.isEmpty())refreshFileSelection();list.setOnItemClickListener((a,v,pos,id)->{if(fileDataSession!=BridgeRuntime.session()||fileDataGeneration!=generation)return;SyncClient.Entry e=fileEntries.get(pos);if(!selected.isEmpty()){toggleSelection(e);refreshFileSelection();}else if(e.isDirectory){path=e.path;showDevice(3);}else fileAction(e);});list.setOnItemLongClickListener((a,v,pos,id)->{if(fileDataSession!=BridgeRuntime.session()||fileDataGeneration!=generation)return true;toggleSelection(fileEntries.get(pos));refreshFileSelection();return true;});});}
+    private void files(LinearLayout body){LinearLayout pathRow=Ui.row(this);pathRow.setBackgroundColor(Ui.raised(this));TextView location=Ui.text(this,path.endsWith("/")?path:path+"/",15);location.setTextIsSelectable(true);location.setOnClickListener(v->Ui.prompt(this,"转到目录",path,x->guard(()->{path=DeviceCommands.remotePath(x);showDevice(3);})));Ui.expanded(pathRow,location);TextView up=blueAction("返回上一级",()->{path=parent(path);showDevice(3);});LinearLayout.LayoutParams upParams=new LinearLayout.LayoutParams(Ui.dp(this,100),Ui.dp(this,36));upParams.setMargins(0,Ui.dp(this,5),Ui.dp(this,8),Ui.dp(this,5));pathRow.addView(up,upParams);body.addView(pathRow);fileCount=Ui.text(this,"正在读取目录…",12);fileCount.setTextColor(Ui.muted(this));body.addView(fileCount);FrameLayout frame=new FrameLayout(this);Ui.fill(body,frame);ListView list=new RefreshListView(this,()->showDevice(3));list.setDivider(null);list.setDividerHeight(0);frame.addView(list,new FrameLayout.LayoutParams(-1,-1));addFab(frame,this::fileCreateMenu);AdbSession target=viewSession;String directory=path;
+        boolean restored=restoringDirectory;restoringDirectory=false;
+        initialModuleRead("读取目录",()->{
+            try(SyncClient sync=new SyncClient(target,20000)){
+                List<SyncClient.Entry> entries=sync.list(directory);
+                // Some adbd versions return an empty LIST even for a missing directory.
+                if(restored&&entries.isEmpty()){
+                    String quoted=DeviceCommands.quote(directory);
+                    if(!new ShellClient(target).run("test -d "+quoted+" && test -r "+quoted,10000).success())return null;
+                }
+                return entries;
+            }catch(IOException e){
+                if(!restored||target.state()!=AdbSession.State.CONNECTED||Thread.currentThread().isInterrupted())throw e;
+                return null;
+            }
+        },entries->{
+            if(entries==null){
+                path="/sdcard";showDevice(3);
+                Toast.makeText(this,"无法读取原目录，已返回 /sdcard",Toast.LENGTH_LONG).show();
+                return;
+            }
+            fileDataSession=target;fileDataGeneration=generation;fileEntries=new ArrayList<>();for(SyncClient.Entry e:entries)if(hidden||!e.name.startsWith("."))fileEntries.add(e);Comparator<SyncClient.Entry> comparator=Comparator.comparing((SyncClient.Entry e)->!e.isDirectory);switch(sortMode){case 1:comparator=comparator.thenComparing(e->extension(e.name)).thenComparing(e->e.name);break;case 2:comparator=comparator.thenComparingLong(e->-e.mtime);break;case 3:comparator=comparator.thenComparingLong(e->-e.size);break;default:comparator=comparator.thenComparing(e->e.name.toLowerCase(Locale.ROOT));}fileEntries.sort(comparator);Set<String> present=new HashSet<>();for(SyncClient.Entry entry:fileEntries)present.add(entry.path);selected.retainAll(present);fileAdapter=new FileEntryAdapter(this,fileEntries,selected);list.setAdapter(fileAdapter);fileCount.setText(fileEntries.isEmpty()?"目录为空":"");fileCount.setVisibility(fileEntries.isEmpty()?View.VISIBLE:View.GONE);if(!selected.isEmpty())refreshFileSelection();list.setOnItemClickListener((a,v,pos,id)->{if(fileDataSession!=BridgeRuntime.session()||fileDataGeneration!=generation)return;SyncClient.Entry e=fileEntries.get(pos);if(!selected.isEmpty()){toggleSelection(e);refreshFileSelection();}else if(e.isDirectory){path=e.path;showDevice(3);}else fileAction(e);});list.setOnItemLongClickListener((a,v,pos,id)->{if(fileDataSession!=BridgeRuntime.session()||fileDataGeneration!=generation)return true;toggleSelection(fileEntries.get(pos));refreshFileSelection();return true;});});}
     private TextView blueAction(String label,Runnable action){TextView button=Ui.text(this,label,14);button.setPadding(Ui.dp(this,8),0,Ui.dp(this,8),0);button.setGravity(Gravity.CENTER);button.setTextColor(Ui.color(this,R.color.ui_on_accent));button.setBackground(Ui.rounded(Ui.accent(this),Ui.dp(this,5)));button.setFocusable(true);button.setClickable(true);button.setOnClickListener(v->action.run());return button;}
     private void addFab(FrameLayout frame,Runnable action){TextView plus=Ui.text(this,"+",32);plus.setContentDescription("添加");plus.setGravity(Gravity.CENTER);plus.setPadding(0,0,0,0);plus.setTextColor(Ui.color(this,R.color.ui_on_accent));plus.setBackground(Ui.rounded(Ui.color(this,R.color.ui_pink),Ui.dp(this,28)));Compatibility.elevation(plus,Ui.dp(this,6));plus.setOnClickListener(v->action.run());plus.setFocusable(true);plus.setClickable(true);FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(Ui.dp(this,56),Ui.dp(this,56),Gravity.END|Gravity.BOTTOM);lp.setMargins(0,0,Ui.dp(this,16),Ui.dp(this,16));frame.addView(plus,lp);}
     private void refreshFileSelection(){if(fileAdapter!=null)fileAdapter.notifyDataSetChanged();if(fileCount!=null){fileCount.setText(selected.isEmpty()?"":"已选择 "+selected.size()+" 项");fileCount.setVisibility(selected.isEmpty()?View.GONE:View.VISIBLE);}}
-    private void openLocalPicker(int request,int mode){pendingPickerId=UUID.randomUUID().toString();startActivityForResult(LocalFilesActivity.intent(this,mode,pendingPickerId),request);}
+    private void openLocalPicker(int request,int mode){pendingPickerGeneration=generation;pendingPickerId=UUID.randomUUID().toString();startActivityForResult(LocalFilesActivity.intent(this,mode,pendingPickerId),request);}
     private void systemPicker(int request){if(request==PICK_DOWNLOAD){if(!Compatibility.supportsDocumentTree()){Ui.message(this,"系统目录选择不可用","此Android版本不支持系统目录树选择，请使用本机文件浏览器。");openLocalPicker(request,LocalFilesActivity.MODE_DIRECTORY);return;}startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),request);return;}startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType(request==PICK_INSTALL?"application/vnd.android.package-archive":"*/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true),request);}
     private void pickUpload(){pendingTarget=BridgeRuntime.session();pendingRemoteDirectory=path;openLocalPicker(PICK_UPLOAD,LocalFilesActivity.MODE_FILES);}
     private void fileCreateMenu(){if(fileDataSession!=BridgeRuntime.session()||fileDataGeneration!=generation){Ui.message(this,"目录尚未加载","请刷新当前设备目录后操作。");return;}final AdbSession bound=BridgeRuntime.session();final int gen=generation;new AlertDialog.Builder(this).setItems(new String[]{"上传文件","新建文件夹","新建空文件"},(d,w)->{if(!sameView(bound,gen))return;if(w==0)pickUpload();else createEntry(w==1);}).show();}
@@ -441,7 +565,7 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
     private static String parent(String path){int at=path.lastIndexOf('/');return at<=0?"/":path.substring(0,at);}
     private static String extension(String name){int at=name.lastIndexOf('.');return at<0?"":name.substring(at).toLowerCase(Locale.ROOT);}
     private static String safeName(String s){return s.replace('/','_').replace('\\','_').replace('\0','_');}
-    private static String human(long size){if(size<1024)return size+" B";if(size<1048576)return String.format(Locale.ROOT,"%.1f KB",size/1024d);if(size<1073741824)return String.format(Locale.ROOT,"%.1f MB",size/1048576d);return String.format(Locale.ROOT,"%.1f GB",size/1073741824d);}
+    private static String human(long size){return TransferBatch.size(size);}
     private List<JSONObject> packages=new ArrayList<>();private boolean appSystem=true,appUser=true,appEnabled=true,appDisabled=true,quickPackages;private String appSearch="";private int appSort;
     private void apps(LinearLayout body){body.addView(Ui.text(this,"正在读取应用…",14));appList(body,Collections.emptyList());AdbSession target=viewSession;initialModuleRead("读取应用列表",()->loadPackages(target),all->{appDataSession=target;appDataGeneration=generation;packages=all;renderApps(body);});}
     private List<JSONObject> loadPackages(AdbSession target)throws Exception{List<JSONObject> result=new ArrayList<>();ShellClient shell=new ShellClient(target);String fallbackReason="";if(!quickPackages){String workspace="/data/local/tmp/goldenbeetle-metadata-"+UUID.randomUUID();String remote=workspace+"/metadata-server.jar";boolean reserved=false;try{ShellClient.Result reserve=shell.run("umask 077; mkdir "+DeviceCommands.quote(workspace),10000);if(!reserve.success())throw new IOException("无法预留元数据工作目录："+reserve.text()+reserve.error());reserved=true;try(InputStream asset=getAssets().open("metadata-server.jar");SyncClient sync=new SyncClient(target,30000)){byte[] bytes=readAll(asset,4*1024*1024);sync.push(remote,new ByteArrayInputStream(bytes),bytes.length,0600,System.currentTimeMillis()/1000,(done,total)->!Thread.currentThread().isInterrupted());}ShellClient.Result permissions=shell.run("chmod 0400 "+DeviceCommands.quote(remote),10000);if(!permissions.success())throw new IOException("无法保护元数据组件");ShellClient.Result output=shell.run("CLASSPATH="+DeviceCommands.quote(remote)+" app_process / io.github.devicebridge.server.MetadataServer icons",60000);for(String line:output.text().split("\\r?\\n"))if(line.startsWith("{"))result.add(new JSONObject(line));if(!result.isEmpty())return result;fallbackReason=output.error().isEmpty()?"设备元数据服务未返回可读条目":output.error();}catch(Exception e){if(Thread.currentThread().isInterrupted())throw e;fallbackReason=String.valueOf(e.getMessage());}finally{if(reserved)for(String warning:FileTransferManager.cleanupWorkspace(target,workspace))BridgeRuntime.get().report("目标："+target.target()+"\n元数据临时文件清理提醒："+warning);}}
@@ -594,17 +718,230 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
             catch(Exception e){BridgeRuntime.UI.post(()->{boolean currentInitial=initial==null||initial.ownsInitialRead(attempt);if(initial!=null)initial.finishInitialRead(attempt,false);finishScopedWork(scope,handle[0],dialog);if(!scope.isCancelled()&&!isFinishing()&&!isDestroyed()&&generation==gen&&BridgeRuntime.session()==captured&&(activation==null||moduleState.isCurrent(activation))&&currentInitial)Ui.message(this,"操作未完成",String.valueOf(e.getMessage()));if(scope.isCancelled()&&!scope.progressSummary().isEmpty()){String report=text+"\n目标："+(captured==null?"连接/本机":captured.target())+"\n"+scope.progressSummary();if(!isFinishing()&&!isDestroyed()&&generation==gen)Ui.message(this,"取消后的逐项状态",report);else BridgeRuntime.get().report(report);}scope.cancelAsync(BridgeRuntime.CLOSERS);});}});tasks.add(handle[0]);
     }
     static byte[] readAll(InputStream in,int limit)throws IOException{ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] b=new byte[16384];int n;while((n=in.read(b))>=0){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("Cancelled");if(out.size()+n>limit)throw new IOException("数据超过处理上限");out.write(b,0,n);}return out.toByteArray();}
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(data==null)return;if(request==PICK_UPLOAD||request==PICK_DOWNLOAD||request==PICK_INSTALL){if(data.hasExtra(LocalFilesActivity.EXTRA_REQUEST_ID)&&(!Objects.equals(pendingPickerId,data.getStringExtra(LocalFilesActivity.EXTRA_REQUEST_ID)))){Ui.message(this,"文件选择已失效","返回结果不属于当前操作，请重新选择。没有执行设备操作。");return;}if(result==LocalFilesActivity.RESULT_USE_SAF){if(pendingTarget==null||pendingTarget.state()!=AdbSession.State.CONNECTED){Ui.message(this,"设备会话已失效","请重新连接并选择文件。");return;}systemPicker(request);return;}}if(result!=RESULT_OK)return;if((request==PICK_UPLOAD||request==PICK_DOWNLOAD||request==PICK_INSTALL)&&(pendingTarget==null||pendingTarget.state()!=AdbSession.State.CONNECTED)){Ui.message(this,"操作已失效","选择文件期间设备会话或页面已重建，请重新选择设备和文件。没有改用其他设备执行。");return;}if(request==13&&cachedScreenshot==null){Ui.message(this,"截图已失效","页面重建后截图缓存不可用，请重新截图再保存。");return;}if(request==13&&cachedScreenshot!=null){byte[] png=cachedScreenshot;cachedScreenshot=null;Uri uri=data.getData();work("保存截图",()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("无法写入所选位置");out.write(png);}return png.length;},n->Ui.message(this,"已保存",human(n)));return;}if(request==PICK_DOWNLOAD&&data.getData()==null){Ui.message(this,"未选择目录","选择器未返回有效目录，请重新选择。");return;}if(request==PICK_DOWNLOAD&&pendingDownloads!=null){List<SyncClient.Entry> entries=new ArrayList<>(pendingDownloads);AdbSession target=pendingTarget;Uri tree=data.getData();Map<String,String> pickerTokens=sourceTokens(data);String directoryToken=pickerTokens.get(tree.toString());workScoped("下载所选项目",scope->{StringBuilder resultText=new StringBuilder();boolean local="file".equals(tree.getScheme());if(!local&&!Compatibility.supportsDocumentTree())throw new IOException("此Android版本不支持系统目录树，请选择本机目录");Uri rootDoc=local?tree:DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));try(SyncClient sync=new SyncClient(target,60000);Compatibility.Directory localRoot=local?Compatibility.bindDirectory(new File(tree.getPath()),directoryToken):null){FileTransferManager transfer=new FileTransferManager(this,target);for(int index=0;index<entries.size();index++){SyncClient.Entry e=entries.get(index);if(scope.isCancelled()||Thread.currentThread().isInterrupted()){for(int j=index;j<entries.size();j++)scope.record("未执行："+entries.get(j).path);break;}try{if(local)downloadLocalEntry(sync,transfer,e,localRoot,tree.getPath(),0,scope);else downloadEntry(sync,transfer,e,rootDoc,0,scope);String row="成功："+e.name;resultText.append(row).append('\n');scope.record(row);}catch(Exception ex){String row="失败："+e.name+" · "+ex.getMessage();resultText.append(row).append('\n');scope.record(row);}}}return scope.progressSummary();},r->Ui.message(this,"下载结果",r));return;}if(request==PICK_UPLOAD||request==PICK_INSTALL){List<Uri> uris=new ArrayList<>();if(data.getClipData()!=null)for(int i=0;i<data.getClipData().getItemCount();i++)uris.add(data.getClipData().getItemAt(i).getUri());else if(data.getData()!=null)uris.add(data.getData());if(uris.isEmpty()){Ui.message(this,"未选择文件","选择器未返回有效文件，请重新选择。");return;}Map<String,String> tokens=sourceTokens(data);if(request==PICK_INSTALL)installUris(pendingTarget,uris,tokens,pendingInstallGeneration);else uploadUris(pendingTarget,pendingRemoteDirectory,uris,tokens);}}
-    private void downloadLocalEntry(SyncClient sync,FileTransferManager transfer,SyncClient.Entry entry,Compatibility.Directory directory,String displayPath,int depth,OperationScope scope)throws Exception{scope.checkActive();if(depth>64)throw new IOException("目录嵌套超过64层");String destination=displayPath+"/"+entry.name;if(entry.isDirectory){try(Compatibility.Directory childDirectory=directory.createDirectory(entry.name)){try{for(SyncClient.Entry child:sync.list(entry.path))downloadLocalEntry(sync,transfer,child,childDirectory,destination,depth+1,scope);}catch(Exception failure){scope.record("目录部分下载已保留，请检查："+destination);throw failure;}}}else{boolean created=false;try(OutputStream output=directory.createExclusive(entry.name)){created=true;FileTransferManager.Report report=transfer.download(entry.path,output,(done,total)->!scope.isCancelled()&&!Thread.currentThread().isInterrupted());scope.record(entry.path+" · SHA256 "+report.sha256);for(String warning:report.cleanupWarnings)scope.record("清理提醒："+warning);}catch(Exception failure){if(created)scope.record("本机部分文件已保留，未自动按路径删除，请检查："+destination);throw failure;}}}
-    private void downloadEntry(SyncClient sync,FileTransferManager transfer,SyncClient.Entry e,Uri parentDoc,int depth,OperationScope scope)throws Exception{if(depth>64)throw new IOException("目录嵌套超过64层");if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("下载取消");if(e.isDirectory){Uri dir=DocumentsContract.createDocument(getContentResolver(),parentDoc,DocumentsContract.Document.MIME_TYPE_DIR,e.name);if(dir==null)throw new IOException("无法创建目录");for(SyncClient.Entry child:sync.list(e.path))downloadEntry(sync,transfer,child,dir,depth+1,scope);}else{Uri doc=DocumentsContract.createDocument(getContentResolver(),parentDoc,"application/octet-stream",e.name);if(doc==null)throw new IOException("无法创建文件");try(OutputStream out=getContentResolver().openOutputStream(doc,"wt")){if(out==null)throw new IOException("无法写入文件");FileTransferManager.Report report=transfer.download(e.path,out,(done,total)->!scope.isCancelled()&&!Thread.currentThread().isInterrupted());scope.record(e.path+" · SHA256 "+report.sha256);for(String warning:report.cleanupWarnings)scope.record("清理提醒："+warning);}catch(Exception failure){try{if(!DocumentsContract.deleteDocument(getContentResolver(),doc))scope.record("本机部分文件清理未确认："+failure.getMessage()+" · "+doc);}catch(Exception cleanup){scope.record("本机部分文件清理失败："+doc+" · "+cleanup.getMessage());}throw failure;}}}
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(data==null)return;
+        if(request==13&&result==RESULT_OK){
+            if(cachedScreenshot==null){
+                Ui.message(this,"截图已失效","页面重建后截图缓存不可用，请重新截图再保存。");return;
+            }
+            byte[] png=cachedScreenshot;cachedScreenshot=null;
+            Uri uri=data.getData();
+            work("保存截图",()->{
+                try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                    if(out==null)throw new IOException("无法写入所选位置");
+                    out.write(png);
+                }
+                return png.length;
+            },n->Ui.message(this,"已保存",human(n)));
+            return;
+        }
+        if(request!=PICK_UPLOAD&&request!=PICK_DOWNLOAD&&request!=PICK_INSTALL)return;
+        if(result!=RESULT_OK&&result!=LocalFilesActivity.RESULT_USE_SAF)return;
+        if(data.hasExtra(LocalFilesActivity.EXTRA_REQUEST_ID)
+                &&!Objects.equals(pendingPickerId,data.getStringExtra(LocalFilesActivity.EXTRA_REQUEST_ID))){
+            Ui.message(this,"文件选择已失效","返回结果不属于当前操作，请重新选择。没有执行设备操作。");return;
+        }
+        AdbSession target=pendingTarget;
+        if(target==null||target!=BridgeRuntime.session()||target!=viewSession
+                ||pendingPickerGeneration!=generation||target.state()!=AdbSession.State.CONNECTED){
+            Ui.message(this,"操作已失效","设备会话或页面已改变，请重新选择文件。没有改用其他设备执行。");return;
+        }
+        if(result==LocalFilesActivity.RESULT_USE_SAF){systemPicker(request);return;}
+        pendingTarget=null;pendingPickerId=null;
+        Map<String,String> tokens=sourceTokens(data);
+        if(request==PICK_DOWNLOAD){
+            Uri tree=data.getData();
+            if(tree==null||pendingDownloads==null){Ui.message(this,"未选择目录","请重新选择下载目录。");return;}
+            List<SyncClient.Entry> entries=new ArrayList<>(pendingDownloads);
+            pendingDownloads=null;
+            downloadSelected(target,entries,tree,tokens.get(tree.toString()));
+            return;
+        }
+        List<Uri> uris=new ArrayList<>();
+        if(data.getClipData()!=null){
+            for(int i=0;i<data.getClipData().getItemCount();i++)uris.add(data.getClipData().getItemAt(i).getUri());
+        }else if(data.getData()!=null)uris.add(data.getData());
+        if(uris.isEmpty()){Ui.message(this,"未选择文件","选择器未返回有效文件，请重新选择。");return;}
+        if(request==PICK_INSTALL)installUris(target,uris,tokens,pendingInstallGeneration);
+        else uploadUris(target,pendingRemoteDirectory,uris,tokens);
+    }
+    private interface TransferWork { void run() throws Exception; }
+
+    private final Runnable transferListener=this::showTransferResult;
+    private AlertDialog transferResult;
+    private void showTransferResult(){
+        BridgeRuntime runtime=BridgeRuntime.get();
+        if(!resumed||isDestroyed()||isFinishing()||pendingReconnect!=null||!scopes.isEmpty()
+                ||transferResult!=null||runtime.transfers.isEmpty())return;
+        TransferBatch batch=runtime.transfers.peek();
+        transferResult=TransferPanel.result(this,batch,()->{
+            if(runtime.transfers.peek()==batch)runtime.transfers.remove();
+            transferResult=null;
+            BridgeRuntime.UI.post(transferListener);
+        });
+    }
+
+    private void startTransfer(AdbSession target,TransferBatch batch,TransferWork job,UploadBundle snapshots){
+        if(!sameView(target,snapshots==null?generation:snapshots.generation)){
+            if(snapshots!=null)snapshots.close();
+            return;
+        }
+        int gen=generation;
+        scopes.add(batch.scope);
+        TransferPanel panel=new TransferPanel(this,batch);
+        BridgeRuntime.IO.execute(()->{
+            try{
+                batch.scope.own(batch::interrupt);
+                batch.bindWorker();
+                job.run();
+            }catch(Exception failure){
+                String reason=batch.scope.isCancelled()?"操作已取消":TransferBatch.reason(failure);
+                if(!batch.scope.isCancelled())batch.warning(reason);
+                batch.skipRemaining(reason);
+            }finally{
+                batch.detachWorker();
+                if(snapshots!=null)snapshots.close();
+                BridgeRuntime.UI.post(()->{
+                    batch.scope.cancelAsync(BridgeRuntime.CLOSERS);
+                    scopes.remove(batch.scope);
+                    panel.dismiss();
+                    if(batch.upload&&resumed&&!isDestroyed()&&!isFinishing()&&generation==gen&&page==3
+                            &&viewSession==target&&BridgeRuntime.session()==target&&target.state()==AdbSession.State.CONNECTED)
+                        showDevice(3);
+                    BridgeRuntime runtime=BridgeRuntime.get();
+                    runtime.transfers.add(batch);
+                    if(runtime.transferListener!=null)runtime.transferListener.run();
+                });
+            }
+        });
+    }
+
+    private void downloadSelected(AdbSession target,List<SyncClient.Entry> entries,Uri tree,String token){
+        List<String> names=new ArrayList<>();
+        for(SyncClient.Entry entry:entries)names.add(entry.name);
+        TransferBatch batch=new TransferBatch(false,target.target(),names);
+        startTransfer(target,batch,()->{
+            boolean local="file".equals(tree.getScheme());
+            if(!local&&!Compatibility.supportsDocumentTree())throw new IOException("此 Android 版本不支持系统目录树，请选择本机目录");
+            Uri root=local?tree:DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
+            try(Compatibility.Directory directory=local?Compatibility.bindDirectory(new File(tree.getPath()),token):null){
+                FileTransferManager transfer=new FileTransferManager(this,target);
+                batch.run(()->target.state()==AdbSession.State.CONNECTED,index->{
+                    SyncClient.Entry entry=entries.get(index);
+                    try(SyncClient sync=entry.isDirectory?new SyncClient(target,60000):null){
+                        downloadEntry(sync,transfer,entry,directory,root,0,batch);
+                    }
+                });
+            }
+        },null);
+    }
+
+    private void downloadEntry(SyncClient sync,FileTransferManager transfer,SyncClient.Entry entry,
+                               Compatibility.Directory local,Uri parent,int depth,TransferBatch batch)throws Exception{
+        batch.scope.checkActive();
+        if(depth>64)throw new IOException("目录嵌套超过64层");
+        batch.preparing(entry.path);
+        if(entry.isDirectory){
+            Uri dir=local!=null?Uri.withAppendedPath(parent,Uri.encode(entry.name)):
+                    DocumentsContract.createDocument(getContentResolver(),parent,DocumentsContract.Document.MIME_TYPE_DIR,entry.name);
+            if(dir==null)throw new IOException("无法创建目录");
+            try(Compatibility.Directory child=local!=null?local.createDirectory(entry.name):null){
+                try{
+                    for(SyncClient.Entry item:sync.list(entry.path))downloadEntry(sync,transfer,item,child,dir,depth+1,batch);
+                }catch(Exception failure){
+                    batch.warning("目录可能仅下载了部分内容，请检查："+dir);
+                    throw failure;
+                }
+            }
+            return;
+        }
+        Uri doc=local!=null?Uri.withAppendedPath(parent,Uri.encode(entry.name)):
+                DocumentsContract.createDocument(getContentResolver(),parent,"application/octet-stream",entry.name);
+        if(doc==null)throw new IOException("无法创建文件");
+        boolean created=false;
+        FileTransferManager.Report report;
+        try(OutputStream out=local!=null?local.createExclusive(entry.name):getContentResolver().openOutputStream(doc,"wt")){
+            if(out==null)throw new IOException("无法写入文件");
+            created=true;
+            report=transfer.download(entry.path,out,batch::progress);
+        }catch(Exception failure){
+            if(local!=null){
+                if(created)batch.warning("本机部分文件已保留，请检查："+doc.getPath());
+            }else try{
+                if(!DocumentsContract.deleteDocument(getContentResolver(),doc))batch.warning("本机部分文件清理未确认："+doc);
+            }catch(Exception cleanup){batch.warning("本机部分文件清理失败："+doc+" · "+TransferBatch.reason(cleanup));}
+            throw failure;
+        }
+        batch.verified(entry.path,report);
+    }
     private String uriName(Uri u){if("file".equals(u.getScheme()))return new File(u.getPath()).getName();try(Cursor c=getContentResolver().query(u,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())return c.getString(0);}return "upload-"+System.currentTimeMillis();}
     private static Map<String,String> sourceTokens(Intent result){Map<String,String> tokens=new HashMap<>();ArrayList<String> paths=result.getStringArrayListExtra(LocalFilesActivity.EXTRA_PATHS),values=result.getStringArrayListExtra("local_picker_source_tokens");if(paths!=null&&values!=null&&paths.size()==values.size())for(int i=0;i<paths.size();i++)tokens.put(Uri.fromFile(new File(paths.get(i))).toString(),values.get(i));return Collections.unmodifiableMap(tokens);}
     private File cacheUri(Uri uri)throws IOException{return cacheUri(uri,null);}
     private File cacheUri(Uri uri,String expectedToken)throws IOException{return LocalSnapshot.create(this,uri,expectedToken).file;}
     private final List<UploadBundle> preparedUploads=new ArrayList<>();
-    private static final class UploadBundle implements Closeable {final AdbSession target;final String directory;final List<File> files=new ArrayList<>();final List<String> names=new ArrayList<>(),hashes=new ArrayList<>();UploadBundle(AdbSession target,String directory){this.target=target;this.directory=directory;}public void close(){for(File file:files)LocalSnapshot.dispose(file);files.clear();}}
-    private void uploadUris(AdbSession target,String directory,List<Uri> uris,Map<String,String> tokens){workScoped("准备上传快照",scope->{UploadBundle bundle=scope.own(new UploadBundle(target,directory));for(Uri uri:uris){scope.checkActive();String name=uriName(uri);DeviceCommands.childPath(directory,name);LocalSnapshot snapshot=LocalSnapshot.create(this,uri,tokens.get(uri.toString()));bundle.files.add(snapshot.file);bundle.names.add(name);bundle.hashes.add(snapshot.sha256);}scope.release(bundle);return bundle;},bundle->{preparedUploads.add(bundle);StringBuilder review=new StringBuilder("目标：").append(bundle.target.target()).append("\n目录：").append(bundle.directory);for(int i=0;i<bundle.files.size();i++)review.append("\n\n").append(bundle.names.get(i)).append(" · ").append(human(bundle.files.get(i).length())).append("\nSHA256：").append(bundle.hashes.get(i));review.append("\n\n上传上述固定快照，排他创建，不覆盖同名文件。提交中断可能留下需检查的部分目标文件。");Ui.confirm(this,"上传文件",review.toString(),()->uploadPrepared(bundle),()->{bundle.close();preparedUploads.remove(bundle);});});}
-    private void uploadPrepared(UploadBundle bundle){if(bundle.target.state()!=AdbSession.State.CONNECTED){bundle.close();preparedUploads.remove(bundle);Ui.message(this,"原设备会话已失效","没有更换设备执行，请重新选择文件。");return;}workScoped("上传文件",scope->{FileTransferManager transfer=new FileTransferManager(this,bundle.target);try{for(int index=0;index<bundle.files.size();index++){if(scope.isCancelled()||Thread.currentThread().isInterrupted()){for(int j=index;j<bundle.files.size();j++)scope.record("未执行："+bundle.names.get(j));break;}String name=bundle.names.get(index);try{LocalSnapshot.verify(bundle.files.get(index),bundle.hashes.get(index));FileTransferManager.Report report=transfer.upload(bundle.files.get(index),DeviceCommands.childPath(bundle.directory,name),(done,total)->!scope.isCancelled()&&!Thread.currentThread().isInterrupted());if(!report.sha256.equals(bundle.hashes.get(index)))throw new IOException("上传摘要与已确认快照不符");String row="成功："+name+"\nSHA256 "+report.sha256;for(String warning:report.cleanupWarnings)row+="\n清理提醒："+warning;scope.record(row);}catch(FileTransferManager.TransferException error){scope.record("未确认完成："+name+"\n结果："+error.outcome+"\n"+error.getMessage()+(error.outcome==FileTransferManager.Outcome.UNKNOWN?"\n请检查目标，勿盲目重试。":""));}catch(Exception error){scope.record("失败："+name+" · "+error.getMessage());}}return scope.progressSummary();}finally{bundle.close();}},report->{preparedUploads.remove(bundle);showDevice(3);Ui.message(this,"上传结果",report);});}
+    private static final class UploadBundle implements Closeable {
+        final AdbSession target;
+        final String directory;
+        final int generation;
+        final List<File> files=new ArrayList<>();
+        final List<String> names=new ArrayList<>(),hashes=new ArrayList<>();
+        private boolean closed;
+        UploadBundle(AdbSession target,String directory,int gen){this.target=target;this.directory=directory;generation=gen;}
+        synchronized void add(String name,LocalSnapshot snapshot)throws InterruptedIOException{
+            if(closed){
+                LocalSnapshot.dispose(snapshot.file);
+                throw new InterruptedIOException("上传准备已取消");
+            }
+            files.add(snapshot.file);names.add(name);hashes.add(snapshot.sha256);
+        }
+        @Override public synchronized void close(){
+            if(closed)return;
+            closed=true;
+            for(File file:files)LocalSnapshot.dispose(file);
+            files.clear();
+        }
+    }
+    private void uploadUris(AdbSession target,String directory,List<Uri> uris,Map<String,String> tokens){
+        int gen=generation;
+        workScoped("准备上传快照",scope->{
+            UploadBundle bundle=scope.own(new UploadBundle(target,directory,gen));
+            for(Uri uri:uris){
+                scope.checkActive();
+                String name=uriName(uri);
+                DeviceCommands.childPath(directory,name);
+                bundle.add(name,LocalSnapshot.create(this,uri,tokens.get(uri.toString())));
+            }
+            scope.release(bundle);
+            return bundle;
+        },bundle->{
+            preparedUploads.add(bundle);
+            StringBuilder review=new StringBuilder("目标：").append(bundle.target.target()).append("\n目录：").append(bundle.directory);
+            for(int i=0;i<bundle.files.size();i++){
+                review.append("\n\n").append(bundle.names.get(i)).append(" · ").append(human(bundle.files.get(i).length()))
+                        .append("\nSHA256：").append(bundle.hashes.get(i));
+            }
+            review.append("\n\n上传上述固定快照，排他创建，不覆盖同名文件。提交中断可能留下需检查的部分目标文件。");
+            Ui.confirm(this,"上传文件",review.toString(),()->uploadPrepared(bundle),()->{bundle.close();preparedUploads.remove(bundle);});
+        });
+    }
+    private void uploadPrepared(UploadBundle bundle){
+        if(!preparedUploads.remove(bundle))return;
+        TransferBatch batch=new TransferBatch(true,bundle.target.target(),bundle.names);
+        startTransfer(bundle.target,batch,()->{
+            FileTransferManager transfer=new FileTransferManager(this,bundle.target);
+            batch.run(()->bundle.target.state()==AdbSession.State.CONNECTED,index->{
+                String name=bundle.names.get(index);
+                File file=bundle.files.get(index);
+                LocalSnapshot.verify(file,bundle.hashes.get(index));
+                batch.scope.checkActive();
+                FileTransferManager.Report report=transfer.upload(file,
+                        DeviceCommands.childPath(bundle.directory,name),batch::progress);
+                if(!report.sha256.equals(bundle.hashes.get(index)))throw new IOException("上传摘要与已确认快照不符，请核对目标");
+                batch.verified(name,report);
+            });
+        },bundle);
+    }
     private final List<InstallBundle> preparedInstalls=new ArrayList<>();
     private static final class InstallBundle implements Closeable {
         final AdbSession target;final int generation;final PackageCommandStrategy.InstallPlan plan;final List<File> files=new ArrayList<>();final List<String> hashes=new ArrayList<>();private boolean closed;String review="";
@@ -669,6 +1006,7 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
     }
     @Override protected void onResume(){
         super.onResume();resumed=true;
+        BridgeRuntime.get().transferListener=transferListener;
         BridgeRuntime.get().observeSessionLoss(sessionLossListener);
         AdbSession session=BridgeRuntime.session();
         boolean selectedHidden=prefs.getBoolean("show_hidden",false);boolean hiddenChanged=selectedHidden!=hidden;hidden=selectedHidden;
@@ -679,12 +1017,14 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
         }
         if(pendingReconnect!=null){
             if(pendingReconnect==BridgeRuntime.session())offerReconnect(pendingReconnect);
-            else pendingReconnect=null;
+            else {pendingReconnect=null;reconnectPage=null;}
         }
+        showTransferResult();
         String reports=BridgeRuntime.get().takeReports();if(!reports.isEmpty())Ui.message(this,"操作结果",reports);
     }
     @Override protected void onPause(){
         resumed=false;
+        if(BridgeRuntime.get().transferListener==transferListener)BridgeRuntime.get().transferListener=null;
         BridgeRuntime.get().stopObservingSessionLoss(sessionLossListener);
         if(reconnectDialog!=null){
             reconnectDialog.dismiss();
@@ -693,5 +1033,5 @@ public final class MainActivity extends ThemedActivity implements Ui.DialogOwner
         super.onPause();
     }
     @Override public void onBackPressed(){if(page==3&&!"/sdcard".equals(path)&&!"/".equals(path)){path=parent(path);showDevice(3);}else if(page>=0)showConnections();else super.onBackPressed();}
-    @Override protected void onDestroy(){generation++;moduleState.invalidate();if(modulePager!=null)modulePager.dispose();for(Dialog dialog:new ArrayList<>(ownedDialogs))if(dialog.isShowing())dialog.cancel();ownedDialogs.clear();closeTerminal();terminalExecutor.shutdownNow();for(UploadBundle bundle:preparedUploads)bundle.close();preparedUploads.clear();for(InstallBundle b:preparedInstalls)b.close();preparedInstalls.clear();cancelScopedWork();try{unregisterReceiver(usbReceiver);}catch(Exception ignored){}super.onDestroy();}
+    @Override protected void onDestroy(){if(transferResult!=null)transferResult.dismiss();generation++;moduleState.invalidate();if(modulePager!=null)modulePager.dispose();for(Dialog dialog:new ArrayList<>(ownedDialogs))if(dialog.isShowing())dialog.cancel();ownedDialogs.clear();closeTerminal();terminalExecutor.shutdownNow();for(UploadBundle bundle:preparedUploads)bundle.close();preparedUploads.clear();for(InstallBundle b:preparedInstalls)b.close();preparedInstalls.clear();cancelScopedWork();try{unregisterReceiver(usbReceiver);}catch(Exception ignored){}super.onDestroy();}
 }

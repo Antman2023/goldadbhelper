@@ -81,7 +81,10 @@ public final class ScreenController implements Closeable {
                     streamVideo(run, surface);
                 }
             } catch (Exception e) {
-                if (isCurrent(run)) error(run, detail(e) + run.logSuffix());
+                if (isCurrent(run)) {
+                    run.alive = false;
+                    error(run, detail(e) + run.logSuffix());
+                }
             } finally {
                 run.alive = false;
                 run.cleanup();
@@ -280,8 +283,9 @@ public final class ScreenController implements Closeable {
             if (!isCurrent(run)) return;
             try { action.run(); } catch (Exception e) { if (isCurrent(run)) error(run, "控制失败：" + detail(e)); }
         }); } catch (RejectedExecutionException e) {
-            error(run, "控制队列已满，已停止会话以避免滞留触摸；请重新连接");
-            run.alive = false; closer.execute(run::cleanup);
+            run.alive = false;
+            error(run, "控制队列已满，已停止会话以避免滞留触摸，请重新投屏");
+            closer.execute(run::cleanup);
         }
     }
     private interface IoAction { void run() throws IOException; }

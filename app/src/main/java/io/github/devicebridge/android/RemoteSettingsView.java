@@ -109,9 +109,9 @@ public final class RemoteSettingsView extends ScrollView {
         value.setGravity(Gravity.END | Gravity.CENTER_VERTICAL); value.setPadding(dp(16), 0, dp(16), 0);
         row.addView(value, new LinearLayout.LayoutParams(0, -1, 1));
         int[] selection = {selected}; row.setFocusable(true);
-        row.setOnClickListener(v -> new AlertDialog.Builder(activity).setTitle(title).setSingleChoiceItems(choices, selection[0], (d, which) -> {
+        row.setOnClickListener(v -> Ui.own(activity, new AlertDialog.Builder(activity).setTitle(title).setSingleChoiceItems(choices, selection[0], (d, which) -> {
             selection[0] = which; value.setText(choices[which]); changed.accept(which); d.dismiss();
-        }).setNegativeButton("取消", null).show()); return row;
+        }).setNegativeButton("取消", null).show())); return row;
     }
     private CheckBox settingToggle(LinearLayout card, String title, boolean selected, CompoundButton.OnCheckedChangeListener changed) {
         LinearLayout row = settingRow(card, title); row.addView(new View(activity), new LinearLayout.LayoutParams(0, 0, 1));
@@ -141,16 +141,16 @@ public final class RemoteSettingsView extends ScrollView {
         ArrayAdapter<String> adapter = new ArrayAdapter<>(activity, android.R.layout.simple_spinner_item, new String[]{"0.3 秒", "0.7 秒", "1 秒", "2 秒"});
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item); interval.setAdapter(adapter);
         int millis = prefs.getInt("interval", 700); interval.setSelection(millis <= 300 ? 0 : millis <= 700 ? 1 : millis <= 1000 ? 2 : 3); layout.addView(interval);
-        new AlertDialog.Builder(activity).setTitle("高级设置").setView(layout).setNegativeButton("取消", null).setPositiveButton("保存", (d, w) ->
+        Ui.own(activity, new AlertDialog.Builder(activity).setTitle("高级设置").setView(layout).setNegativeButton("取消", null).setPositiveButton("保存", (d, w) ->
                 prefs.edit().putBoolean("all_frames", all.isChecked()).putBoolean("awake", awake.isChecked())
-                        .putInt("interval", new int[]{300,700,1000,2000}[interval.getSelectedItemPosition()]).apply()).show();
+                        .putInt("interval", new int[]{300,700,1000,2000}[interval.getSelectedItemPosition()]).apply()).show());
     }
     public static void showProvenance(Activity activity) {
-        new AlertDialog.Builder(activity).setTitle("开源组件").setMessage("金甲虫ADB助手使用从 Genymobile 官方公开源码自行构建的 scrcpy 2.4 服务端（Apache-2.0），配套独立实现的 Android 客户端。\n\nhttps://github.com/Genymobile/scrcpy/tree/v2.4\n\n正常模式支持 H.264 视频和多点触控。兼容模式使用截图和 input 指令，仅支持单指操作。完整许可见应用“关于”。")
-                .setPositiveButton("知道了", null).show();
+        Ui.own(activity, new AlertDialog.Builder(activity).setTitle("开源组件").setMessage("金甲虫ADB助手使用从 Genymobile 官方公开源码自行构建的 scrcpy 2.4 服务端（Apache-2.0），配套独立实现的 Android 客户端。\n\nhttps://github.com/Genymobile/scrcpy/tree/v2.4\n\n正常模式支持 H.264 视频和多点触控。兼容模式使用截图和 input 指令，仅支持单指操作。完整许可见应用“关于”。")
+                .setPositiveButton("知道了", null).show());
     }
     public static void showHelp(Activity activity) {
-        new AlertDialog.Builder(activity).setTitle("控制帮助").setMessage("悬浮导航：轻点六点手柄可收起或展开导航键，拖动手柄可移动位置。\n\n正常模式使用官方开源 scrcpy 2.4 自行构建的服务端，配套独立 Android 客户端。\n\n正常模式：直接触摸画面，支持多指、长按、拖动。黑边不传递触摸。\n\n兼容模式：抬手后执行单击/滑动；长按通过原地 swipe 实现，不支持多指。\n\n部分品牌需在目标开发者选项开启模拟输入/USB 调试（安全设置）。安全窗口可能黑屏。目标旋转时旧坐标会失效，请抬手再操作。\n\n直接输入受目标键盘映射限制；中文请选择粘贴，该操作会覆盖目标剪贴板。音频不转发。\n\n返回本机后台会停止投屏，回到本页后重新建立会话。")
-                .setNeutralButton("开源组件", (d, w) -> showProvenance(activity)).setPositiveButton("知道了", null).show();
+        Ui.own(activity, new AlertDialog.Builder(activity).setTitle("控制帮助").setMessage("悬浮导航：轻点六点手柄可收起或展开导航键，拖动手柄可移动位置。\n\n正常模式使用官方开源 scrcpy 2.4 自行构建的服务端，配套独立 Android 客户端。\n\n正常模式：直接触摸画面，支持多指、长按、拖动。黑边不传递触摸。\n\n兼容模式：抬手后执行单击/滑动；长按通过原地 swipe 实现，不支持多指。\n\n部分品牌需在目标开发者选项开启模拟输入/USB 调试（安全设置）。安全窗口可能黑屏。目标旋转时旧坐标会失效，请抬手再操作。\n\n直接输入受目标键盘映射限制；中文请选择粘贴，该操作会覆盖目标剪贴板。音频不转发。\n\n返回本机后台会停止投屏，回到本页后重新建立会话。")
+                .setNeutralButton("开源组件", (d, w) -> showProvenance(activity)).setPositiveButton("知道了", null).show());
     }
 }

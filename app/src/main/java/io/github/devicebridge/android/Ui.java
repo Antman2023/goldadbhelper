@@ -3,7 +3,7 @@ import android.app.*;import android.content.*;import android.content.res.Configu
 final class Ui {
     /** The Activity closes owned windows before Android tears down its window token. */
     interface DialogOwner { void ownDialog(Dialog dialog); }
-    private static <T extends Dialog> T own(Context context,T dialog){if(context instanceof DialogOwner)((DialogOwner)context).ownDialog(dialog);return dialog;}
+    static <T extends Dialog> T own(Context context,T dialog){if(context instanceof DialogOwner)((DialogOwner)context).ownDialog(dialog);return dialog;}
 
     static int color(Context c,int id){return c.getResources().getColor(id);}
     static boolean dark(Context c){

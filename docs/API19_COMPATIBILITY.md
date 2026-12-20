@@ -33,7 +33,7 @@ Old desugared NIO implementations can approximate filesystem operations and omit
 
 - API21+: the public `android.system.Os` API
 - API19/20: the equivalent pre-move `libcore.io.Os` interface, with constants and struct fields resolved before use
-- KitKat does not publish O_CLOEXEC/O_DIRECTORY: descriptors are immediately marked FD_CLOEXEC through fcntlLong(F_SETFD), and directory opens are checked by fstat before use. API21+ retains atomic flags and public fcntlInt. The app does not fork/exec local child processes between open and fcntl.
+- KitKat does not publish O_CLOEXEC/O_DIRECTORY: descriptors are immediately marked FD_CLOEXEC through fcntlLong(F_SETFD), and directory opens are checked by fstat before use. API 27+ uses the public O_CLOEXEC flag at open time and does not look up Os.fcntlInt, which only became public in API 30. On older systems without O_CLOEXEC, the descriptor must be marked through fcntlLong (API 19–20) or fcntlInt (API 21–26) before use. The app does not fork/exec local child processes between open and fcntl.
 - Missing required OEM interfaces or constants: fail closed, with an IOException; never fall back to test-then-write or overwrite
 
 References for the old interface and struct are official AOSP:

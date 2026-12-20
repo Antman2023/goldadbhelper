@@ -23,6 +23,13 @@ public final class Nav02LifecycleTests extends Activity {
     private Future<?> terminalTask;
     private final Consumer<AdbSession> sessionLossListener=this::onSessionLost;
     private AdbSession pendingReconnect;
+    private Reconnect reconnectPage,lastRetry;
+    private static final Map<AdbSession,String> usbIds=new WeakHashMap<>();
+    private String path="/sdcard";
+    private AlertDialog transferResult;
+    private final Runnable transferListener=this::showTransferResult;
+    private void showTransferResult(){}
+    private void showDevice(int index,String directory){showDevice(index);path=directory;}
     private AlertDialog reconnectDialog;
     private final Object root=new Object();
     private String retry;
@@ -38,9 +45,9 @@ public final class Nav02LifecycleTests extends Activity {
     private void restoreModuleScroll(ModulePage page){if(page.ready)restores++;}
     private void showDevice(int index){refreshes++;page=index;}
     private void showConnections(){if(page>=0)cancelScopedWork();page=-1;viewSession=null;generation++;}
-    private void connectTcp(String address,boolean tls){retry=address;retryTls=tls;}
-    private void chooseUsb(){retry="USB";}
-    private ExternalAdbController externalAdbController(){return new ExternalAdbController();}
+    private void connectTcp(String address,boolean tls,Reconnect context){lastRetry=context;retry=address;retryTls=tls;}
+    private void chooseUsb(Reconnect context){lastRetry=context;retry="USB";}
+    private ExternalAdbController externalAdbController(Reconnect context){lastRetry=context;return new ExternalAdbController();}
     private final class ExternalAdbController {void refresh(){retry="external";}}
 
     /* PRODUCTION_FRAGMENTS */
@@ -60,7 +67,7 @@ public final class Nav02LifecycleTests extends Activity {
     public static void main(String[] args){
         lateInitialSuccess(false);lateInitialSuccess(true);lateInitialFailure(false);lateInitialFailure(true);
         supersededAttemptSameActivation();queuedCancellation();cancelButtonBeforeStart();cancelledReport();
-        invalidationGates();hiddenFilterInvalidation();reconnectLifecycle();reconnectActions();appearanceEligibility();
+        invalidationGates();hiddenFilterInvalidation();reconnectLifecycle();reconnectActions();restorePage();appearanceEligibility();
         System.out.println("NAV02 LIFECYCLE FRAGMENT TESTS: "+checks+" passed");
     }
     private static void lateInitialSuccess(boolean beforeNewSuccess){
@@ -210,6 +217,32 @@ public final class Nav02LifecycleTests extends Activity {
         f.reconnectDialog.cancel();
         check(BridgeRuntime.session()==null&&f.pendingReconnect==null&&f.retry==null,"cancelling leaves the connection screen without retrying");
     }
+    private static void restorePage(){
+        Nav02LifecycleTests f=fixture(3);
+        f.path="/sdcard/sub";
+        AdbSession lost=f.viewSession;
+        lost.target="localhost:5555";lost.encrypted=true;
+        f.onResume();lost.state=AdbSession.State.FAILED;
+        BridgeRuntime.get().observer.accept(lost);
+        f.onPause();f.onResume();f.reconnectDialog.accept();
+        AdbSession next=new AdbSession();next.target=lost.target;
+        BridgeRuntime.current=next;
+        check(!f.lastRetry.matches(next),"TLS retry rejects a plaintext session");
+        next.encrypted=true;f.connected(next,f.lastRetry);
+        check(f.page==3 && "/sdcard/sub".equals(f.path),"same endpoint restores file tab and path");
+        next.target="other:5555";f.connected(next,f.lastRetry);
+        check(f.page==0 && f.path==null,"different target falls back to default page");
+        Reconnect remote=new Reconnect(lost,2,"/old");
+        next.target=lost.target;f.connected(next,remote);
+        check(f.page==2 && f.path==null,"restore remote settings without stale directory");
+        lost.target=next.target="USB device";
+        check(!remote.matches(next),"reused USB address is insufficient");
+        usbIds.put(lost,"123");usbIds.put(next,"123");next.target="USB other";
+        check(remote.matches(next),"serial matches despite changed USB bus path");
+        check(connectionFailure(new java.net.SocketTimeoutException(),false).contains("超时"),"timeout hint");
+        check(connectionFailure(new Exception("ADB authentication rejected"),false).contains("授权"),"authorization hint");
+        check(connectionFailure(new Exception("USB disconnected"),true).contains("重新插入"),"USB hint");
+    }
     private static void reconnectActions(){
         Nav02LifecycleTests f=fixture(0);
         AdbSession lost=BridgeRuntime.session();
@@ -251,11 +284,13 @@ class AdbSession {
     boolean encrypted,external;
     State state(){return state;}
     String target(){return target;}
+    String banner(){return "test";}
+    boolean isEncrypted(){return encrypted;}
     boolean isHostServer(){return external;}
     boolean requiresEncryptedReconnect(){return encrypted;}
 }
 class Resource implements AutoCloseable {boolean closed;public void close(){closed=true;}}
-class Preferences {boolean showHidden;boolean getBoolean(String key,boolean fallback){return showHidden;}}
+class Preferences {int getInt(String key,int fallback){return fallback;}boolean showHidden;boolean getBoolean(String key,boolean fallback){return showHidden;}}
 class Pager {int replaced=-1,calls;void replace(int index){replaced=index;calls++;}}
 class DialogInterface {static final int BUTTON_NEGATIVE=-2;interface Listener {void onClick(Object dialog,int button);}}
 class Dialog {
@@ -284,7 +319,7 @@ class ProgressDialog extends Dialog {
     void setButton(int button,String text,DialogInterface.Listener listener){cancel=listener;}
     void cancelButton(){cancel.onClick(this,-2);dismiss();}
 }
-class Toast {static final int LENGTH_LONG=1;static Toast makeText(Object owner,String message,int length){return new Toast();}void show(){}}
+class Toast {static final int LENGTH_LONG=1,LENGTH_SHORT=0;static Toast makeText(Object owner,String message,int length){return new Toast();}void show(){}}
 class Ui {static final List<String> messages=new ArrayList<>();static void message(Object owner,String title,String text){messages.add(title+":"+text);}static boolean dark(Activity activity){return activity.systemDark;}}
 class ManualExecutor extends AbstractExecutorService {
     final Deque<Runnable> queue=new ArrayDeque<>();boolean stopped;
@@ -296,6 +331,7 @@ class QueueUi {final Deque<Runnable> callbacks=new ArrayDeque<>();void post(Runn
 class BridgeRuntime {
     static final ManualExecutor IO=new ManualExecutor();static final QueueUi UI=new QueueUi();static final Executor CLOSERS=Runnable::run;
     static AdbSession current;static final BridgeRuntime INSTANCE=new BridgeRuntime();final List<String> reports=new ArrayList<>();
+    Runnable transferListener;
     Consumer<AdbSession> observer;
     void observeSessionLoss(Consumer<AdbSession> listener){observer=listener;}
     void stopObservingSessionLoss(Consumer<AdbSession> listener){if(observer==listener)observer=null;}

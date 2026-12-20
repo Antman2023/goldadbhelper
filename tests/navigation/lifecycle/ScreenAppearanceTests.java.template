@@ -9,10 +9,18 @@ public final class ScreenAppearanceTests extends ScreenAppearanceActivity {
     private View root = new View();
     private View status = new View();
     private View screenshotAction;
+    private final List<View> navigationActions = new ArrayList<>();
+    private boolean firstFrame, resumed, online;
+    private boolean connected() { return online; }
+    private static final class Controller {
+        boolean running = true;
+        boolean running() { return running; }
+    }
+    private Controller controller = new Controller();
     private RemoteSettingsView settings;
     private boolean renderedDark, statusError, viewing, exporting, savingScreenshot;
     private byte[] exportPng;
-    private Object controller = new Object(), texture = new Object(), surface = new Object();
+    private Object texture = new Object(), surface = new Object();
     private Object shownBitmap = new Object(), pointers = new Object();
 
     /* SCREEN_FRAGMENTS */
@@ -119,24 +127,43 @@ public final class ScreenAppearanceTests extends ScreenAppearanceActivity {
 
     private static void screenshotActionWhileBusy() {
         ScreenAppearanceTests f = new ScreenAppearanceTests();
-        f.updateScreenshotAction();
+        f.updateControlAvailability();
         f.screenshotAction = new View();
+        View key = new View();
+        f.navigationActions.add(key);
+        f.updateControlAvailability();
+        check(!key.enabled && !f.screenshotAction.enabled, "no input before first frame");
+        f.online = f.resumed = f.viewing = true;
+        f.updateControlAvailability();
+        check(!key.enabled, "connected stream still needs the first frame");
+        f.firstFrame = true;
         f.exporting = true;
-        f.updateScreenshotAction();
-        check(!f.screenshotAction.enabled, "screenshot shortcut is disabled while fetching PNG");
+        f.updateControlAvailability();
+        check(key.enabled && !f.screenshotAction.enabled, "capture only blocks screenshot shortcut");
         f.exporting = false;
         f.exportPng = new byte[]{1};
-        f.updateScreenshotAction();
+        f.updateControlAvailability();
         check(!f.screenshotAction.enabled, "screenshot shortcut stays disabled with a pending document picker");
         f.exportPng = null;
         f.savingScreenshot = true;
-        f.updateScreenshotAction();
+        f.updateControlAvailability();
         check(!f.screenshotAction.enabled && f.screenshotAction.alpha < 1f
                 && "正在处理截图".equals(f.screenshotAction.description), "write phase keeps busy appearance and accessible label");
         f.savingScreenshot = false;
-        f.updateScreenshotAction();
+        f.updateControlAvailability();
         check(f.screenshotAction.enabled && f.screenshotAction.alpha == 1f
                 && "保存截图".equals(f.screenshotAction.description), "shortcut becomes available again after save or cancellation");
+        f.controller.running = false;
+        f.updateControlAvailability();
+        check(!key.enabled && !f.screenshotAction.enabled, "stopped stream blocks controls");
+        f.controller.running = true;
+        f.online = false;
+        f.updateControlAvailability();
+        check(!key.enabled && !f.screenshotAction.enabled, "lost ADB target blocks controls");
+        f.online = true;
+        f.resumed = false;
+        f.updateControlAvailability();
+        check(!key.enabled && !f.screenshotAction.enabled, "pause blocks controls");
     }
 
     private static void check(boolean ok, String scenario) {
