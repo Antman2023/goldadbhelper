@@ -1,17 +1,17 @@
 package io.github.devicebridge.android;
 import android.app.*;import android.content.*;import android.hardware.usb.*;import android.net.Uri;import android.os.*;import android.provider.OpenableColumns;import android.database.Cursor;import android.view.*;import android.widget.*;import io.github.devicebridge.core.*;import java.io.*;import java.util.*;import java.util.concurrent.*;
-import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.StateListDrawable;
 import android.text.format.Formatter;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class FastbootActivity extends ThemedActivity {
+ private static final String[] PARTITION_PRESETS={"recovery","boot","自定义分区"};
+ private static final int CUSTOM_PARTITION=2;
  private static final String DEVICE_HINT="通过 OTG 连接已进入 Fastboot 模式的设备。";
 
  private FastbootClient client;
@@ -20,17 +20,17 @@ public final class FastbootActivity extends ThemedActivity {
  private boolean closingSession;
  private TextView deviceStatus, deviceDetail, imageLabel, imageDetails, output;
  private TextView operationTitle, operationDetail;
- private LinearLayout operationPanel;
- private ProgressBar progress;
+ private ScrollView operationPanel;
+ private MeterView progress;
  private ScrollView pageScroll, outputScroll;
  private LinearLayout consoleSection;
  private int followOutputFrom=-1;
  private int partitionPreset;
  private boolean darkAppearance;
- private Button chooseDevice, readInfo, selectImage, flashButton, runCommand;
+ private ActionButton chooseDevice, readInfo, selectImage, flashButton, runCommand;
  private IconView more;
- private Spinner choices;
- private EditText partition, command;
+ private ChoiceField choices;
+ private InputField partition, command;
  private Future<?> imagePreparing;
  private File preparedImage;
  private String preparedImageName="",preparedImageSha="";
@@ -58,7 +58,7 @@ public final class FastbootActivity extends ThemedActivity {
  };
  @Override public void onCreate(Bundle state){
   super.onCreate(state);
-  buildContent("recovery");
+  buildContent("");
   IntentFilter filter=new IntentFilter("io.github.devicebridge.FASTBOOT_PERMISSION");
   filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
   if(Build.VERSION.SDK_INT>=33)registerReceiver(usb,filter,Context.RECEIVER_NOT_EXPORTED);
@@ -66,9 +66,8 @@ public final class FastbootActivity extends ThemedActivity {
 
   SharedPreferences prefs=getSharedPreferences("settings",MODE_PRIVATE);
   if(prefs.getBoolean("show_fastboot_warning",true)){
-   CheckBox skip=new CheckBox(this);
-   skip.setText("不再显示此说明");
-   new AlertDialog.Builder(this).setTitle("Fastboot操作风险")
+   ToggleView skip=new ToggleView(this,ToggleView.Kind.CHECK,"不再显示此说明");
+   new AppDialog.Builder(this).setTitle("Fastboot操作风险")
            .setMessage("刷入错误镜像可能使设备无法启动，擦除分区可能永久丢失数据。只用于你拥有且可以恢复的测试设备。每次刷写仍会单独确认设备、镜像和分区。")
            .setView(skip).setPositiveButton("我已了解",(d,w)->prefs.edit()
                    .putBoolean("show_fastboot_warning",!skip.isChecked()).apply()).show();
@@ -100,13 +99,14 @@ public final class FastbootActivity extends ThemedActivity {
   root.addView(Ui.divider(this));
   LinearLayout.LayoutParams operationSize=new LinearLayout.LayoutParams(-1,-2);
   operationSize.setMargins(dp(16),dp(8),dp(16),0);
+  // Keep the cancel action reachable even with an IME or enlarged type in landscape.
   root.addView(operationPanel(),operationSize);
 
   pageScroll=new ScrollView(this);
   pageScroll.setFillViewport(true);
   LinearLayout body=Ui.col(this);
   body.setPadding(dp(16),dp(16),dp(16),dp(24));
-  pageScroll.addView(body,new ScrollView.LayoutParams(-1,-2));
+  Ui.centerColumn(pageScroll,body);
   Ui.fill(root,pageScroll);
   addBlock(body,deviceCard(),0);
   addBlock(body,imageCard(partitionText),12);
@@ -117,21 +117,19 @@ public final class FastbootActivity extends ThemedActivity {
   updateDeviceState(DEVICE_HINT);
  }
 
- private LinearLayout operationPanel(){
-  operationPanel=card();
+ private ScrollView operationPanel(){
+  operationPanel=new ScrollView(this);
+  LinearLayout content=card();
+  operationPanel.addView(content);
   operationTitle=heading("");
-  addBlock(operationPanel,operationTitle,0);
+  addBlock(content,operationTitle,0);
   operationDetail=label("",13,Ui.muted(this));
-  addBlock(operationPanel,operationDetail,6);
-  progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+  addBlock(content,operationDetail,6);
+  progress=new MeterView(this);
   progress.setMax(1000);
-  if(Build.VERSION.SDK_INT>=21){
-   ColorStateList tint=ColorStateList.valueOf(Ui.color(this,R.color.ui_teal));
-   progress.setProgressTintList(tint);
-   progress.setIndeterminateTintList(tint);
-  }
-  addBlock(operationPanel,progress,8);
-  addBlock(operationPanel,action("取消操作",this::cancelOperation,Ui.color(this,R.color.ui_danger),Ui.color(this,R.color.ui_danger_container)),8);
+  progress.setTint(Ui.color(this,R.color.ui_teal));
+  addBlock(content,progress,8);
+  addBlock(content,action("取消操作",this::cancelOperation,Ui.color(this,R.color.ui_danger),Ui.color(this,R.color.ui_danger_container)),8);
   operationPanel.setVisibility(View.GONE);
   return operationPanel;
  }
@@ -171,24 +169,19 @@ public final class FastbootActivity extends ThemedActivity {
   addBlock(card,selectImage,8);
 
   addBlock(card,label("目标分区",13,Ui.muted(this)),16);
-  choices=new Spinner(this);
-  choices.setContentDescription("分区预设");
-  choices.setMinimumHeight(dp(48));
-  ArrayAdapter<String> presets=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,
-          new String[]{"recovery","boot","自定义分区"});
-  presets.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-  choices.setAdapter(presets);
-  choices.setSelection(partitionPreset,false);
+  choices=new ChoiceField(this,"分区预设",PARTITION_PRESETS,partitionPreset);
   addBlock(card,choices,4);
   partition=input("输入分区名");
   partition.setText(partitionText);
-  choices.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
-   public void onNothingSelected(AdapterView<?> parent){}
-   public void onItemSelected(AdapterView<?> parent,View view,int position,long id){
-    if(position==partitionPreset)return;
-    partitionPreset=position;
-    partition.setText(position==0?"recovery":position==1?"boot":"");
-   }
+  partition.setVisibility(partitionPreset==CUSTOM_PARTITION?View.VISIBLE:View.GONE);
+  choices.onSelection(position->{
+   partitionPreset=position;
+   // A theme change can rebuild the page while this choice dialog is still open.
+   if(choices.getSelectedItemPosition()!=position)choices.select(position);
+   boolean custom=position==CUSTOM_PARTITION;
+   if(!custom&&partition.hasFocus())dismissInput();
+   partition.setText("");
+   partition.setVisibility(custom?View.VISIBLE:View.GONE);
   });
   addBlock(card,partition,4);
   flashButton=action("刷入镜像",this::flash,Ui.color(this,R.color.ui_danger),Ui.color(this,R.color.ui_danger_container));
@@ -277,10 +270,7 @@ public final class FastbootActivity extends ThemedActivity {
  }
 
  private LinearLayout card(){
-  LinearLayout card=Ui.col(this);
-  card.setPadding(dp(14),dp(14),dp(14),dp(14));
-  card.setBackground(outlined(Ui.surface(this),14));
-  return card;
+  return Ui.card(this,14);
  }
 
  private TextView heading(String text){
@@ -297,36 +287,12 @@ public final class FastbootActivity extends ThemedActivity {
   return label;
  }
 
- private EditText input(String hint){
-  EditText field=Ui.edit(this,hint);
-  field.setTextColor(Ui.ink(this));
-  field.setHintTextColor(Ui.muted(this));
-  field.setPadding(dp(12),dp(8),dp(12),dp(8));
-  field.setMinimumHeight(dp(48));
-  GradientDrawable focused=outlined(Ui.surface(this),10);
-  focused.setStroke(dp(2),Ui.color(this,R.color.ui_teal));
-  StateListDrawable background=new StateListDrawable();
-  background.addState(new int[]{android.R.attr.state_focused},focused);
-  background.addState(new int[]{},outlined(Ui.surface(this),10));
-  field.setBackground(background);
-  return field;
+ private InputField input(String hint){
+  return Ui.edit(this,hint);
  }
 
- private Button action(String text,Runnable click,int foreground,int background){
-  Button button=new Button(this,null,android.R.attr.borderlessButtonStyle);
-  button.setText(text);
-  button.setAllCaps(false);
-  button.setTextSize(14);
-  button.setPadding(dp(12),dp(8),dp(12),dp(8));
-  button.setMinimumHeight(dp(48));
-  int[][] states={{-android.R.attr.state_enabled},{}};
-  button.setTextColor(new ColorStateList(states,new int[]{Ui.muted(this),foreground}));
-  StateListDrawable buttonBackground=new StateListDrawable();
-  buttonBackground.addState(states[0],Ui.rounded(Ui.page(this),dp(10)));
-  buttonBackground.addState(states[1],Compatibility.ripple(Ui.rippleColor(this),Ui.rounded(background,dp(10)),null));
-  button.setBackground(buttonBackground);
-  button.setOnClickListener(view->click.run());
-  return button;
+ private ActionButton action(String text,Runnable click,int foreground,int background){
+  return Ui.button(this,text,click).colors(foreground,background);
  }
 
  private GradientDrawable outlined(int color,int radius){
@@ -381,7 +347,7 @@ public final class FastbootActivity extends ThemedActivity {
  }
  private void menu(){
   if(busy())return;
-  new AlertDialog.Builder(this).setItems(new String[]{"清空输出","断开 USB 会话","免ROOT运行说明","重启设备","从镜像临时启动"},(d,w)->{
+  new AppDialog.Builder(this).setItems(new String[]{"清空输出","断开 USB 会话","免ROOT运行说明","重启设备","从镜像临时启动"},(d,w)->{
    if(busy())return;
    if(w==0){followOutputFrom=-1;output.setText("");outputScroll.scrollTo(0,0);}
    else if(w==1){disconnect(DEVICE_HINT);append("会话已重置，请重新选择设备");}
@@ -404,7 +370,7 @@ public final class FastbootActivity extends ThemedActivity {
   }
   String[] names=new String[devices.size()];
   for(int i=0;i<names.length;i++)names[i]=deviceLabel(devices.get(i),devices.get(i).getDeviceName());
-  new AlertDialog.Builder(this).setTitle("选择 USB Fastboot 设备").setItems(names,(dialog,index)->{
+  new AppDialog.Builder(this).setTitle("选择 USB Fastboot 设备").setItems(names,(dialog,index)->{
    UsbDevice device=devices.get(index);
    if(manager.hasPermission(device))connect(device);
    else{
@@ -443,9 +409,13 @@ public final class FastbootActivity extends ThemedActivity {
   }
  }
  private void confirm(String title,String detail,java.util.function.Consumer<FastbootClient> action){final FastbootClient bound=client;if(bound==null||bound.isClosed()){Ui.message(this,"未连接","请先选择Fastboot设备");return;}Ui.confirm(this,title,"目标："+bound.target()+"\n"+detail,()->{if(client!=bound||bound.isClosed()){Ui.message(this,"设备会话已改变","原确认已失效，请重新选择设备和操作。");return;}action.accept(bound);});}
+ private String targetPartition(){
+  return partitionPreset==CUSTOM_PARTITION?partition.getText().toString().trim():PARTITION_PRESETS[partitionPreset];
+ }
+
  private void flash(){
-  String part=partition.getText().toString().trim();
-  if(!part.matches("[A-Za-z0-9_.-]{1,64}")){partition.setError("请输入有效分区名");return;}
+  String part=targetPartition();
+  if(!part.matches("[A-Za-z0-9_.-]{1,64}")){partition.invalid("请输入有效分区名");return;}
   confirmImage("刷入镜像","刷写 "+part,
           "分区："+part+"\n此操作将覆盖分区，可能丢失数据或导致设备无法启动。请确认镜像适用于这台设备。",
           active->active.flash(part));
@@ -471,7 +441,7 @@ public final class FastbootActivity extends ThemedActivity {
  }
  private void raw(){
   String value=command.getText().toString().trim();
-  if(value.isEmpty()){command.setError("请输入 Fastboot 命令");return;}
+  if(value.isEmpty()){command.invalid("请输入 Fastboot 命令");return;}
   confirm("发送Fastboot命令",value+"\n自定义命令可能擦除或修改设备。",
           target->run(target,value,(active,transfer)->active.executeCommand(value)));
  }
@@ -528,6 +498,15 @@ public final class FastbootActivity extends ThemedActivity {
   }
  }
 
+ private void dismissInput(){
+  View focus=getCurrentFocus();
+  if(focus instanceof EditText){
+   InputMethodManager keyboard=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
+   if(keyboard!=null)keyboard.hideSoftInputFromWindow(focus.getWindowToken(),0);
+   focus.clearFocus();
+  }
+ }
+
  private void run(final FastbootClient bound,String title,Action action){
   if(bound==null||bound.isClosed()||client!=bound){Ui.message(this,"未连接","请先连接Fastboot设备");return;}
   if(busy()){Ui.message(this,"操作进行中","请等待当前操作结束");return;}
@@ -538,12 +517,7 @@ public final class FastbootActivity extends ThemedActivity {
   progress.setProgress(0);
   progress.setIndeterminate(true);
   operationPanel.setVisibility(View.VISIBLE);
-  View focus=getCurrentFocus();
-  if(focus instanceof EditText){
-   InputMethodManager keyboard=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
-   if(keyboard!=null)keyboard.hideSoftInputFromWindow(focus.getWindowToken(),0);
-   focus.clearFocus();
-  }
+  dismissInput();
   updateControls();
   started.task=BridgeRuntime.IO.submit(()->{
    if(!started.begin())return;

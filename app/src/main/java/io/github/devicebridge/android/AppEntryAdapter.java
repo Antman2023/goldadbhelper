@@ -71,7 +71,9 @@ public final class AppEntryAdapter extends BaseAdapter {
         String title = label + (enabled ? "" : " [已停用]");
         row.name.setText(title);
         row.name.setTextColor(enabled ? Ui.ink(context) : Ui.muted(context));
-        row.packageName.setText(value(entry,"detail",packageName));
+        String detail = value(entry, "detail", packageName);
+        row.packageName.setText(detail);
+        row.packageName.setVisibility(detail.equals(label) ? View.GONE : View.VISIBLE);
         row.checked = checked;
         row.setBackgroundColor(checked ? Ui.selected(context) : Ui.surface(context));
         row.icon.bind(decodeIcon(value(entry, "icon", "")), flag(entry, "system", false), checked, enabled);
@@ -144,7 +146,8 @@ public final class AppEntryAdapter extends BaseAdapter {
 
         AppRow(Context context) {
             super(context);
-            setLayoutParams(new AbsListView.LayoutParams(LayoutParams.MATCH_PARENT, dp(context, 73)));
+            setLayoutParams(new AbsListView.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+            setMinimumHeight(dp(context, 72));
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
             icon = new AppIcon(context);
             LayoutParams iconParams = new LayoutParams(dp(context, 42), dp(context, 42), Gravity.LEFT | Gravity.CENTER_VERTICAL);
@@ -153,13 +156,14 @@ public final class AppEntryAdapter extends BaseAdapter {
 
             LinearLayout labels = new LinearLayout(context);
             labels.setOrientation(LinearLayout.VERTICAL);
-            name = text(context, 18, Ui.ink(context));
+            labels.setPadding(0, dp(context, 10), 0, dp(context, 10));
+            name = text(context, 16, Ui.ink(context));
             packageName = text(context, 13, Ui.muted(context));
             labels.addView(name, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
             labels.addView(packageName, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
             LayoutParams textParams = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL);
             textParams.leftMargin = dp(context, 74);
-            textParams.rightMargin = dp(context, 8);
+            textParams.rightMargin = dp(context, 16);
             addView(labels, textParams);
 
             View divider = new View(context);
@@ -174,7 +178,7 @@ public final class AppEntryAdapter extends BaseAdapter {
     }
 
     /** Remote app icons are used when supplied; fallback artwork is independently drawn. */
-    private static final class AppIcon extends View {
+    static final class AppIcon extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Path check = new Path();
         private Bitmap bitmap;

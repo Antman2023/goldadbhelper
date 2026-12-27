@@ -63,6 +63,8 @@ assert 'uiMode' in activity.attrib[android + 'configChanges'].split('|'), 'Remot
 screen_markers = ['private static final class FloatingPosition',
                   '@Override public void onConfigurationChanged(', '@Override boolean canRecreateForAppearance()',
                   'private void updateChromeAppearance()', 'private void updateStatusColor()',
+                  '@Override public void onStatus(', 'private void setStatusText(', 'private void frameDisplayed(',
+                  'private void showFrameStatus()', '@Override public void onSurfaceTextureUpdated(',
                   'private boolean canControl()', 'private boolean screenshotBusy()', 'private void updateControlAvailability()']
 template = (root / 'tests/navigation/lifecycle/ScreenAppearanceTests.java.template').read_text()
 template = template.replace('/* SCREEN_FRAGMENTS */', '\n'.join(block(screen, marker) for marker in screen_markers))

@@ -1,10 +1,12 @@
-package android.app;
+package io.github.devicebridge.android;
+import android.app.Activity;
+import android.app.Dialog;
 import android.content.DialogInterface;
 import java.util.ArrayList;
 import java.util.List;
 /** Captures controller-created UI text and listener wiring; no pixels or event loop. */
-public class AlertDialog extends Dialog {
-    public static final List<AlertDialog> SHOWN = new ArrayList<>();
+public class AppDialog extends Dialog {
+    public static final List<AppDialog> SHOWN = new ArrayList<>();
     public String title = "", message = "", positive = "", negative = "", neutral = "";
     public String[] items = new String[0];
     private DialogInterface.OnClickListener itemAction, positiveAction, negativeAction, neutralAction;
@@ -14,7 +16,7 @@ public class AlertDialog extends Dialog {
     public void negative() { dismiss(); if (negativeAction != null) negativeAction.onClick(this, -2); }
     public void neutral() { dismiss(); if (neutralAction != null) neutralAction.onClick(this, -3); }
     public static final class Builder {
-        private final AlertDialog dialog = new AlertDialog();
+        private final AppDialog dialog = new AppDialog();
         public Builder(Activity activity) { }
         public Builder setTitle(String title) { dialog.title = title; return this; }
         public Builder setMessage(String message) { dialog.message = message; return this; }
@@ -22,6 +24,6 @@ public class AlertDialog extends Dialog {
         public Builder setPositiveButton(String label, DialogInterface.OnClickListener action) { dialog.positive = label; dialog.positiveAction = action; return this; }
         public Builder setNegativeButton(String label, DialogInterface.OnClickListener action) { dialog.negative = label; dialog.negativeAction = action; return this; }
         public Builder setNeutralButton(String label, DialogInterface.OnClickListener action) { dialog.neutral = label; dialog.neutralAction = action; return this; }
-        public AlertDialog show() { dialog.show(); return dialog; }
+        public AppDialog show() { dialog.show(); return dialog; }
     }
 }

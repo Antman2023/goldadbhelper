@@ -24,7 +24,7 @@ bash tools/test-host-ui.sh
 
 仅以下组件是内存 stand-ins：
 
-- Android `Activity`、`Dialog`、`AlertDialog`、`SharedPreferences`：捕获文字、按钮和生命周期 flags，无窗口、像素、Android dispatch。
+- 宿主测试通过替身记录文字、按钮和生命周期状态，未创建 Android 窗口。历史测试使用 `AlertDialog`，当前代码使用应用内的 `AppDialog`。实际控件的测试见[界面回归](../widgets/README.md)。
 - `Ui`：捕获 prompt/confirm/message 和动作；取消状态是测试模型，不代表执行生产 `Ui` 内部实现。
 - `Host`：控制工作执行和完成回调的次序；故意仍向 controller 递送过期成功回调，直接验证 controller 的防护。已取消 scope 直接交给生产 job，由生产 controller/core 拒绝，不由测试 Host 预先短路。
 - `BridgeRuntime`：模拟选中 server 的 CAS 与关闭回调；CLOSERS 同步运行，以便确定性检查 core 资源。没有运行生产 Application 或其 Android 线程环境。

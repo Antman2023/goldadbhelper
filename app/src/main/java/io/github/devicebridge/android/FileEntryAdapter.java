@@ -89,8 +89,8 @@ public final class FileEntryAdapter extends BaseAdapter {
 
         FileRow(Context context) {
             super(context);
-            // The reference has 75.5dp rows, with an inset 1dp separator.
-            setLayoutParams(new AbsListView.LayoutParams(LayoutParams.MATCH_PARENT, dp(context, 75.5f)));
+            setLayoutParams(new AbsListView.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+            setMinimumHeight(dp(context, 72));
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
             icon = new FileIcon(context);
             LayoutParams iconParams = new LayoutParams(dp(context, 42), dp(context, 42), Gravity.LEFT | Gravity.CENTER_VERTICAL);
@@ -99,16 +99,19 @@ public final class FileEntryAdapter extends BaseAdapter {
 
             LinearLayout labels = new LinearLayout(context);
             labels.setOrientation(LinearLayout.VERTICAL);
-            name = text(context, 18, Ui.ink(context));
+            labels.setPadding(0, dp(context, 10), 0, dp(context, 10));
+            name = text(context, 16, Ui.ink(context));
             labels.addView(name, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
             LinearLayout metadata = new LinearLayout(context);
-            metadata.setOrientation(LinearLayout.HORIZONTAL);
+            boolean compact = getResources().getConfiguration().screenWidthDp < 345 ||
+                    getResources().getConfiguration().fontScale > 1.15f;
+            metadata.setOrientation(compact ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
             metadata.setGravity(Gravity.CENTER_VERTICAL);
-            detail = text(context, 14, Ui.muted(context));
+            detail = text(context, 13, Ui.muted(context));
             metadata.addView(detail, new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
-            modified = text(context, 14, Ui.muted(context));
-            modified.setGravity(Gravity.RIGHT);
-            metadata.addView(modified, new LinearLayout.LayoutParams(dp(context, 172), LayoutParams.WRAP_CONTENT));
+            modified = text(context, 13, Ui.muted(context));
+            modified.setGravity(compact ? Gravity.START : Gravity.END);
+            metadata.addView(modified, new LinearLayout.LayoutParams(compact ? -1 : 0, -2, compact ? 0 : 1));
             labels.addView(metadata, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
             LayoutParams textParams = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL);
             textParams.leftMargin = dp(context, 74);

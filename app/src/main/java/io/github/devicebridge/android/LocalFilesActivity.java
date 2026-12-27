@@ -1,7 +1,6 @@
 package io.github.devicebridge.android;
 
 import android.Manifest;
-import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.Context;
@@ -25,13 +24,10 @@ import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
-import android.widget.Button;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
-import android.widget.Toast;
 import io.github.devicebridge.core.AndroidFileAccess;
 import java.io.File;
 import java.io.IOException;
@@ -88,7 +84,8 @@ public final class LocalFilesActivity extends ThemedActivity {
     private boolean multiple, hidden, descending, loading, confirming, readableDirectory, destroyed, settingsOpened;
     private Future<?> loadTask, confirmationTask;
     private TextView pathLabel, summary, accessHint, empty;
-    private Button up, confirm, grant;
+    private ActionButton up, confirm, grant;
+    private boolean compactStorage;
     private ListView list;
     private LocalAdapter adapter;
 
@@ -146,14 +143,21 @@ public final class LocalFilesActivity extends ThemedActivity {
 
     private void createView() {
         LinearLayout root = Ui.col(this);
-        root.setBackgroundColor(Ui.surface(this));
-        if (Build.VERSION.SDK_INT >= 20) Ui.inset(this, root); else root.setFitsSystemWindows(true);
+        root.setBackgroundColor(Ui.page(this));
+        Ui.inset(this, root);
+        android.content.res.Configuration screen = getResources().getConfiguration();
+        compactStorage = screen.screenWidthDp < 340 || screen.fontScale > 1.12f;
+        boolean shortWindow = screen.screenHeightDp < 420;
         LinearLayout toolbar = Ui.row(this);
-        TextView back = action("‹", "返回上级或取消", this::onBackPressed);
-        back.setTextSize(32);
-        toolbar.addView(back, new LinearLayout.LayoutParams(dp(52), dp(56)));
-        TextView title = label(mode == MODE_DIRECTORY ? "选择本机目录" : mode == MODE_APK ? "选择APK"
-                : mode == MODE_IMAGE ? "选择镜像" : "选择本机文件", 20, Ui.ink(LocalFilesActivity.this));
+        toolbar.setPadding(dp(4), 0, dp(4), 0);
+        IconView back = new IconView(this, IconView.Kind.BACK, Ui.ink(this), "返回上级或取消", this::onBackPressed);
+        toolbar.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        String label = mode == MODE_DIRECTORY ? "选择本机目录" : mode == MODE_APK ? "选择 APK"
+                : mode == MODE_IMAGE ? "选择镜像" : "选择本机文件";
+        String compact = mode == MODE_DIRECTORY ? "目录" : mode == MODE_APK ? "APK"
+                : mode == MODE_IMAGE ? "镜像" : "文件";
+        TextView title = Ui.toolbarTitle(this, label, compact, 18);
+        title.setPadding(dp(6), 0, 0, 0);
         toolbar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         toolbar.addView(new IconView(this, IconView.Kind.SORT, Ui.muted(LocalFilesActivity.this), "排序", this::sortDialog),
                 new LinearLayout.LayoutParams(dp(48), dp(56)));
@@ -162,33 +166,44 @@ public final class LocalFilesActivity extends ThemedActivity {
         root.addView(toolbar);
 
         LinearLayout pathRow = Ui.row(this);
-        pathRow.setBackgroundColor(Ui.raised(this));
+        pathRow.setBackground(Ui.rounded(Ui.surface(this), dp(14)));
         pathLabel = label("", 14, Ui.ink(LocalFilesActivity.this));
         pathLabel.setSingleLine(true);
         pathLabel.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         pathLabel.setPadding(dp(12), 0, dp(8), 0);
         pathLabel.setContentDescription("当前目录，点击输入路径");
         pathLabel.setFocusable(true);
+        pathLabel.setBackground(Ui.touch(this, 0, 14));
         pathLabel.setOnClickListener(v -> enterPath());
-        pathRow.addView(pathLabel, new LinearLayout.LayoutParams(0, dp(48), 1));
-        up = Ui.button(this, "上级", this::goUp);
-        pathRow.addView(up, new LinearLayout.LayoutParams(dp(72), dp(48)));
-        root.addView(pathRow);
+        pathLabel.setGravity(Gravity.CENTER_VERTICAL);
+        pathLabel.setMinHeight(dp(48));
+        Ui.expanded(pathRow, pathLabel);
+        up = Ui.button(this, "上级", this::goUp).quiet();
+        pathRow.addView(up, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams pathBounds = new LinearLayout.LayoutParams(-1, -2);
+        pathBounds.setMargins(dp(12), 0, dp(12), 0);
+        root.addView(pathRow, pathBounds);
 
-        accessHint = label("", 12, Ui.muted(LocalFilesActivity.this));
-        accessHint.setPadding(dp(12), dp(6), dp(12), dp(4));
-        root.addView(accessHint);
+        accessHint = label("", 12, Ui.muted(this));
+        accessHint.setPadding(dp(16), dp(8), dp(16), dp(4));
+        if (!shortWindow) root.addView(accessHint);
         LinearLayout accessRow = Ui.row(this);
-        accessRow.addView(Ui.button(this, "存储位置", this::chooseRoot), new LinearLayout.LayoutParams(0, dp(48), 1));
-        accessRow.addView(Ui.button(this, "系统选择器", this::useSaf), new LinearLayout.LayoutParams(0, dp(48), 1));
-        grant = Ui.button(this, "存储权限", this::requestStorage);
-        accessRow.addView(grant, new LinearLayout.LayoutParams(0, dp(48), 1));
-        root.addView(accessRow);
+        accessRow.setPadding(dp(8), dp(2), dp(8), dp(4));
+        ActionButton location = Ui.button(this, compactStorage ? "位置" : "存储位置", this::chooseRoot).quiet();
+        location.setContentDescription("选择存储位置");
+        ActionButton system = Ui.button(this, compactStorage ? "系统选择" : "系统选择器", this::useSaf).quiet();
+        system.setContentDescription("使用系统选择器");
+        grant = Ui.button(this, "权限", this::requestStorage).quiet();
+        for (ActionButton action : new ActionButton[]{location, system, grant}) {
+            action.setPadding(dp(3), dp(4), dp(3), dp(4));
+            action.setTextSize(14);
+            accessRow.addView(action, new LinearLayout.LayoutParams(0, -2, action == system ? 1.6f : 1f));
+        }
+        if (!shortWindow) root.addView(accessRow);
 
         FrameLayout body = new FrameLayout(this);
         list = new ListView(this);
-        list.setDivider(null);
-        list.setFastScrollEnabled(true);
+        Ui.prepareList(list);
         adapter = new LocalAdapter();
         list.setAdapter(adapter);
         list.setOnItemClickListener((parent, view, position, id) -> click(entries.get(position)));
@@ -206,11 +221,14 @@ public final class LocalFilesActivity extends ThemedActivity {
         Ui.fill(root, body);
         summary = label("", 13, Ui.muted(LocalFilesActivity.this));
         summary.setPadding(dp(16), dp(5), dp(16), dp(5));
-        root.addView(summary);
+        if (!shortWindow) root.addView(summary);
         LinearLayout bottom = Ui.row(this);
-        bottom.addView(Ui.button(this, "取消", this::cancel), new LinearLayout.LayoutParams(0, dp(48), 1));
-        confirm = Ui.button(this, "确定", this::finishSelection);
-        bottom.addView(confirm, new LinearLayout.LayoutParams(0, dp(48), 2));
+        bottom.setPadding(dp(12), dp(6), dp(12), dp(10));
+        bottom.addView(Ui.button(this, "取消", this::cancel).quiet(), new LinearLayout.LayoutParams(-2, -2));
+        confirm = Ui.button(this, "确定", this::finishSelection).primary();
+        LinearLayout.LayoutParams confirmBounds = new LinearLayout.LayoutParams(0, -2, 1);
+        confirmBounds.setMarginStart(dp(8));
+        bottom.addView(confirm, confirmBounds);
         root.addView(bottom);
         setContentView(root);
     }
@@ -220,15 +238,6 @@ public final class LocalFilesActivity extends ThemedActivity {
     private TextView label(String text, int size, int color) {
         TextView view = new TextView(this);
         view.setText(text); view.setTextSize(size); view.setTextColor(color);
-        return view;
-    }
-
-    private TextView action(String text, String description, Runnable action) {
-        TextView view = label(text, 16, Ui.accent(LocalFilesActivity.this));
-        view.setGravity(Gravity.CENTER);
-        view.setContentDescription(description);
-        view.setFocusable(true); view.setClickable(true);
-        view.setOnClickListener(v -> action.run());
         return view;
     }
 
@@ -390,7 +399,9 @@ public final class LocalFilesActivity extends ThemedActivity {
         confirm.setEnabled(!loading && !confirming && readableDirectory && (mode == MODE_DIRECTORY ? directory != null && directory.canWrite()
                 : !selected.isEmpty()));
         accessHint.setText(accessDescription());
-        grant.setText(hasStorageAccess() ? "权限说明" : "存储授权");
+        boolean authorized = hasStorageAccess();
+        grant.setContentDescription(authorized ? "权限说明" : "存储授权");
+        grant.setText(compactStorage ? (authorized ? "权限" : "授权") : grant.getContentDescription());
     }
 
     private void click(LocalFileBrowserModel.Entry entry) {
@@ -404,7 +415,7 @@ public final class LocalFilesActivity extends ThemedActivity {
         if (selected.remove(entry.path)) { adapter.notifyDataSetChanged(); updateControls(); return; }
         if (!multiple) selected.clear();
         if (selectionWeight(selected) + entry.path.length() + 64 > MAX_RESULT_WEIGHT) {
-            Toast.makeText(this, "所选路径已达到系统返回容量上限，请分批选择。", Toast.LENGTH_LONG).show();
+            Ui.notice(this, "所选路径已达到系统返回容量上限，请分批选择。");
             return;
         }
         selected.add(entry.path);
@@ -440,12 +451,19 @@ public final class LocalFilesActivity extends ThemedActivity {
         items.add("刷新"); items.add("输入路径");
         if (multiple) { items.add("全选当前目录文件"); items.add("反选当前目录文件"); }
         items.add("清除选择");
-        new AlertDialog.Builder(this).setTitle("本机文件").setItems(items.toArray(new String[0]), (d, which) -> {
+        int storage = items.size();
+        items.add("选择存储位置");
+        items.add("使用系统选择器");
+        items.add(hasStorageAccess() ? "权限说明" : "存储授权");
+        new AppDialog.Builder(this).setTitle("本机文件").setItems(items.toArray(new String[0]), (d, which) -> {
             if (which == 0) { hidden = !hidden; prefs.edit().putBoolean("local_show_hidden", hidden).apply(); reload(false); }
             else if (which == 1) reload(false);
             else if (which == 2) enterPath();
             else if (multiple && which == 3) selectVisible(false);
             else if (multiple && which == 4) selectVisible(true);
+            else if (which == storage) chooseRoot();
+            else if (which == storage + 1) useSaf();
+            else if (which == storage + 2) requestStorage();
             else { selected.clear(); adapter.notifyDataSetChanged(); updateControls(); }
         }).setNegativeButton("关闭", null).show();
     }
@@ -454,7 +472,7 @@ public final class LocalFilesActivity extends ThemedActivity {
         if (confirming) return;
         String[] orders = {"名称 · 升序", "名称 · 降序", "类型 · 升序", "类型 · 降序",
                 "时间 · 最早优先", "时间 · 最新优先", "大小 · 最小优先", "大小 · 最大优先"};
-        new AlertDialog.Builder(this).setTitle("排序（文件夹始终在前）")
+        new AppDialog.Builder(this).setTitle("排序（文件夹始终在前）")
                 .setSingleChoiceItems(orders, sort * 2 + (descending ? 1 : 0), (dialog, which) -> {
                     sort = which / 2; descending = which % 2 == 1;
                     prefs.edit().putInt("local_sort", sort).putBoolean("local_sort_descending", descending).apply();
@@ -468,20 +486,20 @@ public final class LocalFilesActivity extends ThemedActivity {
         if (roots.isEmpty()) { Ui.message(this, "没有可用存储", "请检查存储设备，或使用系统选择器。"); return; }
         String[] labels = new String[roots.size()];
         for (int i = 0; i < roots.size(); i++) labels[i] = rootNames.get(i) + "\n" + roots.get(i).getAbsolutePath();
-        new AlertDialog.Builder(this).setTitle("选择存储位置").setItems(labels,
+        new AppDialog.Builder(this).setTitle("选择存储位置").setItems(labels,
                 (d, which) -> navigate(roots.get(which), roots.get(which))).setNegativeButton("取消", null).show();
     }
 
     private void enterPath() {
         if (confirming) return;
-        EditText input = Ui.edit(this, "输入本机目录的完整路径");
+        InputField input = Ui.edit(this, "输入本机目录的完整路径");
         input.setText(directory == null ? "" : directory.getAbsolutePath());
         input.setSelectAllOnFocus(true);
         LinearLayout panel = Ui.col(this);
         panel.setPadding(dp(20), dp(8), dp(20), 0); panel.addView(input);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("前往目录").setView(panel)
+        AppDialog dialog = new AppDialog.Builder(this).setTitle("前往目录").setView(panel)
                 .setNegativeButton("取消", null).setPositiveButton("打开", null).create();
-        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        dialog.setOnShowListener(d -> dialog.getButton(AppDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             try {
                 // A trailing space can be part of a real filename; do not rewrite the user's path.
                 File candidate = new File(input.getText().toString());
@@ -489,7 +507,7 @@ public final class LocalFilesActivity extends ThemedActivity {
                 candidate = LocalFileBrowserModel.requireAllowed(candidate, roots);
                 if (!candidate.isDirectory()) throw new IOException("目录不存在或不可访问");
                 dialog.dismiss(); navigate(candidate, null);
-            } catch (IOException | SecurityException error) { input.setError(error.getMessage()); }
+            } catch (IOException | SecurityException error) { input.invalid(error.getMessage()); }
         }));
         dialog.show();
     }
@@ -620,7 +638,7 @@ public final class LocalFilesActivity extends ThemedActivity {
             if (hasStorageAccess()) {
                 Ui.message(this, "共享存储访问", "已获得共享存储管理权限。该权限可在系统设置中撤销；其他应用的私有目录仍受系统限制。也可以随时使用系统选择器。"); return;
             }
-            new AlertDialog.Builder(this).setTitle("允许管理共享存储？")
+            new AppDialog.Builder(this).setTitle("允许管理共享存储？")
                     .setMessage("此可选权限允许金甲虫ADB助手浏览共享存储中的文件，并向你选择的目录保存下载内容。范围比系统选择器更广，不包含其他应用的私有数据。\n\n仅为本机文件管理使用，不会自动传输或修改文件。你可以在系统设置中随时撤销，也可以改用系统选择器，只授权所选项目。")
                     .setNegativeButton("取消", null).setNeutralButton("系统选择器", (d, w) -> useSaf())
                     .setPositiveButton("前往系统设置", (d, w) -> openAllFilesSettings()).show();
@@ -632,7 +650,7 @@ public final class LocalFilesActivity extends ThemedActivity {
                     && !shouldShowRequestPermissionRationale(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                     && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED;
             boolean blocked = readBlocked || writeBlocked;
-            new AlertDialog.Builder(this).setTitle("本机存储权限")
+            new AppDialog.Builder(this).setTitle("本机存储权限")
                     .setMessage(mode == MODE_DIRECTORY ? "保存下载需要读取和写入你选择的共享存储目录。此步骤不会传输或修改文件；也可改用系统选择器。"
                             : "浏览并选择共享存储文件需要读取权限。此步骤不会上传文件；也可改用系统选择器。")
                     .setNegativeButton("取消", null).setNeutralButton("系统选择器", (d, w) -> useSaf())
@@ -677,7 +695,7 @@ public final class LocalFilesActivity extends ThemedActivity {
         super.onRequestPermissionsResult(request, permissions, results);
         if (request != STORAGE_PERMISSION) return;
         permissionSnapshot = permissionState(); discoverRoots(); reload(false);
-        if (!hasStorageAccess()) Toast.makeText(this, "未获得所需存储权限，可重试授权或使用系统选择器。", Toast.LENGTH_LONG).show();
+        if (!hasStorageAccess()) Ui.notice(this, "未获得所需存储权限，可重试授权或使用系统选择器。");
     }
 
     @Override protected void onResume() {
@@ -771,20 +789,22 @@ public final class LocalFilesActivity extends ThemedActivity {
         boolean checked, selectable;
         LocalRow() {
             super(LocalFilesActivity.this);
-            setLayoutParams(new AbsListView.LayoutParams(-1, dp(76)));
+            setLayoutParams(new AbsListView.LayoutParams(-1, -2));
+            setMinimumHeight(dp(72));
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
             icon = new LocalIcon();
             FrameLayout.LayoutParams iconParams = new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.LEFT | Gravity.CENTER_VERTICAL);
             iconParams.leftMargin = dp(16); addView(icon, iconParams);
             LinearLayout labels = Ui.col(LocalFilesActivity.this);
-            name = label("", 18, Ui.ink(LocalFilesActivity.this)); name.setSingleLine(true); name.setEllipsize(TextUtils.TruncateAt.END);
+            labels.setPadding(0, dp(10), 0, dp(10));
+            name = label("", 16, Ui.ink(LocalFilesActivity.this)); name.setSingleLine(true); name.setEllipsize(TextUtils.TruncateAt.END);
             labels.addView(name, new LinearLayout.LayoutParams(-1, -2));
-            LinearLayout metadata = Ui.row(LocalFilesActivity.this);
+            LinearLayout metadata = compactStorage ? Ui.col(LocalFilesActivity.this) : Ui.row(LocalFilesActivity.this);
             detail = label("", 13, Ui.muted(LocalFilesActivity.this)); detail.setSingleLine(true);
             metadata.addView(detail, new LinearLayout.LayoutParams(-2, -2));
-            time = label("", 13, Ui.muted(LocalFilesActivity.this)); time.setGravity(Gravity.RIGHT); time.setSingleLine(true);
+            time = label("", 13, Ui.muted(LocalFilesActivity.this)); time.setGravity(compactStorage ? Gravity.START : Gravity.END); time.setSingleLine(true);
             time.setEllipsize(TextUtils.TruncateAt.START);
-            metadata.addView(time, new LinearLayout.LayoutParams(0, -2, 1));
+            metadata.addView(time, new LinearLayout.LayoutParams(compactStorage ? -1 : 0, -2, compactStorage ? 0 : 1));
             labels.addView(metadata);
             FrameLayout.LayoutParams textParams = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL);
             textParams.leftMargin = dp(74); textParams.rightMargin = dp(16); addView(labels, textParams);

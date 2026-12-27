@@ -1,16 +1,13 @@
 package io.github.devicebridge.android;
 
-import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.RectF;
 import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
-import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -44,7 +41,7 @@ public final class DeviceInfoView extends ScrollView {
         setBackgroundColor(Ui.page(getContext()));
         content = Ui.col(context);
         content.setPadding(0, 0, 0, dp(24));
-        addView(content, new ScrollView.LayoutParams(-1, -2));
+        Ui.centerColumn(this, content);
         pullHint = text("下拉刷新", 13, Ui.muted(getContext()));
         pullHint.setPadding(dp(18), dp(10), dp(18), dp(10));
         pullHint.setGravity(Gravity.CENTER);
@@ -84,8 +81,7 @@ public final class DeviceInfoView extends ScrollView {
 
         LinearLayout card = Ui.col(getContext());
         card.setPadding(0, dp(8), 0, dp(8));
-        card.setBackground(Ui.rounded(Ui.surface(getContext()), dp(6)));
-        Compatibility.elevation(card,dp(5));
+        card.setBackground(Ui.outline(getContext(), Ui.surface(getContext()), 18, Ui.line(getContext()), 1));
         LinearLayout.LayoutParams cardLayout = new LinearLayout.LayoutParams(-1, -2);
         cardLayout.setMargins(dp(13), dp(15), dp(13), dp(16));
         content.addView(card, cardLayout);
@@ -200,31 +196,38 @@ public final class DeviceInfoView extends ScrollView {
         TextView explanation = text("未提供表示设备未报告该项、系统限制或读取未成功。下拉可刷新当前设备的信息。", 12, Ui.muted(getContext()));
         explanation.setPadding(dp(18), dp(20), dp(18), dp(8));
         content.addView(explanation, new LinearLayout.LayoutParams(-1, -2));
-        Button update = Ui.button(getContext(), "刷新设备信息", this::requestRefresh);
+        ActionButton update = Ui.button(getContext(), "刷新设备信息", this::requestRefresh).primary();
         update.setEnabled(refresh != null);
         LinearLayout.LayoutParams button = new LinearLayout.LayoutParams(-1, -2);
         button.setMargins(dp(18), 0, dp(18), 0);
         content.addView(update, button);
-        Button raw = Ui.button(getContext(), "查看原始读取结果", this::showSnapshots);
+        ActionButton raw = Ui.button(getContext(), "查看原始读取结果", this::showSnapshots);
         LinearLayout.LayoutParams rawLayout = new LinearLayout.LayoutParams(-1, -2);
-        rawLayout.setMargins(dp(18), 0, dp(18), 0);
+        rawLayout.setMargins(dp(18), dp(10), dp(18), dp(16));
         content.addView(raw, rawLayout);
     }
 
     private void summary(LinearLayout card, int icon, String value, String label, Double usedFraction) {
         LinearLayout row = Ui.row(getContext());
         row.setMinimumHeight(dp(icon == 5 ? 80 : 60));
-        row.setPadding(dp(16), dp(8), dp(22), dp(8));
+        row.setPadding(dp(12), dp(8), dp(14), dp(8));
+        boolean compact = getResources().getConfiguration().screenWidthDp < 330
+                || getResources().getConfiguration().fontScale > 1.2f;
         SummaryIcon symbol = new SummaryIcon(getContext(), icon);
         symbol.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(symbol, new LinearLayout.LayoutParams(dp(44), dp(36)));
         LinearLayout values = Ui.col(getContext());
         values.setGravity(Gravity.CENTER_VERTICAL);
-        TextView main = text(shown(value), icon == 5 ? 16 : 18, Ui.ink(getContext()));
+        if (label != null && compact) values.addView(text(label, 13, Ui.muted(getContext())));
+        TextView main = text(shown(value), icon == 0 ? 18 : 16, Ui.ink(getContext()));
+        if (icon == 0) main.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         main.setTextIsSelectable(true);
         values.addView(main, new LinearLayout.LayoutParams(-1, -2));
         if (icon == 5 && usedFraction != null) {
-            UsageBar bar = new UsageBar(getContext(), usedFraction);
+            MeterView bar = new MeterView(getContext());
+            bar.setMax(1000);
+            bar.setProgress((int)Math.round(1000 * usedFraction));
+            bar.setIndeterminate(false);
             bar.setContentDescription("存储空间已用 " + decimal(100 * Math.max(0, Math.min(1, usedFraction)), 0) + "%");
             LinearLayout.LayoutParams usage = new LinearLayout.LayoutParams(-1, dp(4));
             usage.topMargin = dp(6);
@@ -233,7 +236,7 @@ public final class DeviceInfoView extends ScrollView {
         LinearLayout.LayoutParams valueLayout = new LinearLayout.LayoutParams(0, -2, 1);
         valueLayout.leftMargin = dp(10);
         row.addView(values, valueLayout);
-        if (label != null) {
+        if (label != null && !compact) {
             TextView caption = text(label, 14, Ui.muted(getContext()));
             caption.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
             LinearLayout.LayoutParams captionLayout = new LinearLayout.LayoutParams(-2, -2);
@@ -258,7 +261,7 @@ public final class DeviceInfoView extends ScrollView {
         TextView key = text(title, 16, Ui.ink(getContext()));
         LinearLayout.LayoutParams label = new LinearLayout.LayoutParams(-2, -2);
         label.rightMargin = dp(8);
-        key.setMaxWidth(dp(150));
+        key.setMaxWidth(Math.min(dp(150), getResources().getDisplayMetrics().widthPixels * 2 / 5));
         row.addView(key, label);
         TextView data = text(shown(value), 16, Ui.muted(getContext()));
         data.setGravity(Gravity.END);
@@ -348,11 +351,11 @@ public final class DeviceInfoView extends ScrollView {
     private void showSnapshots() {
         final String[] keys = {"properties", "size", "density", "cpu", "memory", "storage", "battery", "network", "wifi", "display"};
         final String[] names = {"系统属性", "屏幕尺寸", "逻辑密度", "CPU", "内存", "存储", "电池", "网络地址", "Wi-Fi", "显示设备"};
-        new AlertDialog.Builder(getContext()).setTitle("原始读取结果").setItems(names, (dialog, which) -> {
+        new AppDialog.Builder(getContext()).setTitle("原始读取结果").setItems(names, (dialog, which) -> {
             TextView data = Ui.text(getContext(), shown(raw(keys[which])), 12);
             data.setTextIsSelectable(true);
             ScrollView scroll = new ScrollView(getContext()); scroll.addView(data);
-            new AlertDialog.Builder(getContext()).setTitle(names[which]).setView(scroll).setPositiveButton("关闭", null).show();
+            new AppDialog.Builder(getContext()).setTitle(names[which]).setView(scroll).setPositiveButton("关闭", null).show();
         }).setNegativeButton("关闭", null).show();
     }
 
@@ -399,16 +402,6 @@ public final class DeviceInfoView extends ScrollView {
             default: break;
         }
         return super.dispatchTouchEvent(event);
-    }
-
-    private static final class UsageBar extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final double used;
-        UsageBar(Context context, double used) { super(context); this.used = Math.max(0, Math.min(1, used)); }
-        @Override protected void onDraw(Canvas canvas) {
-            paint.setColor(Ui.line(getContext())); canvas.drawRect(0, 0, getWidth(), getHeight(), paint);
-            paint.setColor(Ui.color(getContext(),R.color.ui_pink)); canvas.drawRect(0, 0, (float) (getWidth() * used), getHeight(), paint);
-        }
     }
 
     private static final class SummaryIcon extends View {

@@ -1,24 +1,18 @@
 package io.github.devicebridge.android;
 
-import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
-import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Bundle;
-import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.TextView;
 import java.io.File;
 import java.io.FileInputStream;
@@ -32,7 +26,7 @@ public final class SettingsActivity extends ThemedActivity {
     private static final String[] PAGES = {"设备信息", "实用工具", "远程控制", "文件管理", "应用管理", "进程管理", "运行命令"};
     private static final String[] APPEARANCES = {"跟随系统", "浅色", "深色"};
     private SharedPreferences prefs;
-    private LinearLayout list;
+    private LinearLayout list, group;
     private ScrollView scroll;
     private int restoredScroll;
     private String pickerId;
@@ -58,43 +52,29 @@ public final class SettingsActivity extends ThemedActivity {
     private void show() {
         final int previousY = scroll == null ? restoredScroll : scroll.getScrollY();
         LinearLayout root = Ui.col(this);
-        root.setBackgroundColor(Ui.surface(this));
+        root.setBackgroundColor(Ui.page(this));
         Ui.inset(this, root);
         LinearLayout toolbar = Ui.row(this);
         toolbar.setMinimumHeight(dp(56));
-        SettingsIcon back = new SettingsIcon("back", Ui.ink(this));
-        back.setContentDescription("返回");
-        back.setFocusable(true);
-        back.setClickable(true);
-        back.setBackground(ripple());
-        back.setOnClickListener(view -> finish());
-        toolbar.addView(back, new LinearLayout.LayoutParams(dp(56), dp(56)));
-        TextView title = text("设置", 20, Ui.ink(this));
-        title.setPadding(dp(16), 0, dp(16), 0);
-        toolbar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        root.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(56)));
+        toolbar.setPadding(dp(4), 0, dp(4), 0);
+        toolbar.addView(new IconView(this, IconView.Kind.BACK, Ui.ink(this), "返回", this::finish),
+                new LinearLayout.LayoutParams(dp(48), dp(48)));
+        TextView title = Ui.heading(this, "设置", 20);
+        title.setPadding(dp(6), 0, dp(16), 0);
+        Ui.expanded(toolbar, title);
+        root.addView(toolbar);
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
         list = Ui.col(this);
-        list.setPadding(0, 0, 0, dp(16));
-        scroll.addView(list, new ScrollView.LayoutParams(-1, -2));
+        list.setPadding(dp(14), 0, dp(14), dp(24));
+        Ui.centerColumn(scroll, list);
         Ui.fill(root, scroll);
         setContentView(root);
 
-        item("lock", "功能状态", "独立开发版 · 功能持续验证中", () -> Ui.message(this, "功能状态",
-                "金甲虫ADB助手不使用原应用的高级版密钥或后台。独立功能没有原版数量限制。当前为开发验证版，仍有待验项目。"));
-        divider();
-        section("实用工具");
-        item("save", "截图保存目录", prefs.getString("screenshot_tree", "每次保存时选择"),
-                this::chooseScreenshotDirectory);
-        divider();
-        section("文件管理");
-        hiddenFiles();
-        divider();
-        section("全局设置");
+        section("外观与启动");
         int appearance = appearance(this);
-        item("appearance", "外观", APPEARANCES[appearance], () -> new AlertDialog.Builder(this)
+        item("appearance", "外观", APPEARANCES[appearance], () -> new AppDialog.Builder(this)
                 .setTitle("外观")
                 .setSingleChoiceItems(APPEARANCES, appearance, (dialog, which) -> {
                     dialog.dismiss();
@@ -103,22 +83,30 @@ public final class SettingsActivity extends ThemedActivity {
         int page = prefs.getInt("default_page", 0);
         if (page < 0 || page >= PAGES.length) page = 0;
         final int selectedPage = prefs.contains("default_page") ? page : -1;
-        item("home", "连接设备后默认界面", selectedPage < 0 ? "未设置" : PAGES[page], () -> new AlertDialog.Builder(this)
+        item("home", "连接设备后默认界面", selectedPage < 0 ? "未设置" : PAGES[page], () -> new AppDialog.Builder(this)
                 .setTitle("连接设备后默认界面")
                 .setSingleChoiceItems(PAGES, selectedPage, (dialog, which) -> {
                     prefs.edit().putInt("default_page", which).apply();
                     dialog.dismiss();
                     show();
                 }).setNegativeButton("取消", null).show());
+        section("文件与存储");
+        item("save", "截图保存目录", prefs.getString("screenshot_tree", "每次保存时选择"),
+                this::chooseScreenshotDirectory);
+        hiddenFiles();
         long cacheBytes = size(getCacheDir());
         item("refresh", "清除缓存", cacheBytes == 0 ? "缓存为空" : formatBytes(cacheBytes),
                 () -> Ui.confirm(this, "清除缓存", "仅删除金甲虫ADB助手缓存，不删除ADB身份、连接历史、用户下载和截图。",
                         () -> { delete(getCacheDir()); show(); }));
+        section("帮助与反馈");
         item("log", "崩溃日志", "查看最近一次异常退出的日志；不包含设备地址、配对码或密钥", this::crashLog);
         item("mail", "联系与反馈", "当前开发版本未配置外部反馈渠道", () -> Ui.message(this, "反馈",
                 "请向提供此开发版本的人反馈，并附上复现步骤、Android版本及已脱敏的错误信息。应用不会自动上传日志。"));
+        section("关于");
+        item("lock", "功能状态", "独立开发版 · 功能持续验证中", () -> Ui.message(this, "功能状态",
+                "金甲虫ADB助手不使用原应用的高级版密钥或后台。独立功能没有原版数量限制。当前为开发验证版，仍有待验项目。"));
         final String version = installedVersion();
-        item("info", "关于金甲虫ADB助手", version + " · 独立设备管理工具", () -> new AlertDialog.Builder(this)
+        item("info", "关于金甲虫ADB助手", version + " · 独立设备管理工具", () -> new AppDialog.Builder(this)
                 .setTitle("金甲虫ADB助手 " + version)
                 .setMessage("独立实现设备连接、信息、工具、远控、文件、应用、进程及终端。\n包名：" + getPackageName()
                         + "\n开发验证版；不能据此声称所有原版功能已通过对照验收。")
@@ -141,37 +129,35 @@ public final class SettingsActivity extends ThemedActivity {
         }
     }
 
-    private android.graphics.drawable.Drawable ripple() {
-        return Compatibility.ripple(Ui.rippleColor(this), new ColorDrawable(Ui.surface(this)), null);
-    }
-
     private void section(String title) {
-        TextView heading = text(title, 14, Ui.color(this,R.color.ui_pink));
-        heading.setGravity(Gravity.CENTER_VERTICAL);
-        heading.setPadding(dp(72), dp(12), dp(16), 0);
-        list.addView(heading, new LinearLayout.LayoutParams(-1, dp(56)));
-    }
-
-    private void divider() {
-        View line = new View(this);
-        line.setBackgroundColor(Ui.line(this));
-        list.addView(line, new LinearLayout.LayoutParams(-1, Math.max(1, dp(.75f))));
+        TextView heading = Ui.heading(this, title, 15);
+        heading.setPadding(dp(6), dp(12), dp(6), dp(8));
+        list.addView(heading);
+        group = Ui.card(this, 4);
+        list.addView(group);
     }
 
     private LinearLayout row(String icon, String name, String summary) {
+        if (group.getChildCount() != 0) {
+            LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(-1, 1);
+            line.leftMargin = dp(56);
+            line.rightMargin = dp(12);
+            group.addView(Ui.divider(this), line);
+        }
         LinearLayout row = Ui.row(this);
-        row.setMinimumHeight(dp(72));
-        row.setPadding(0, dp(16), dp(16), dp(16));
-        row.setBackground(ripple());
-        SettingsIcon symbol = new SettingsIcon(icon, icon.equals("lock") ? Ui.accent(this) : Ui.muted(this));
+        row.setMinimumHeight(dp(64));
+        row.setPadding(dp(8), dp(12), dp(6), dp(12));
+        row.setBackground(Ui.touch(this, 0, 13));
+        SettingsIcon symbol = new SettingsIcon(icon, Ui.accent(this));
         symbol.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        row.addView(symbol, new LinearLayout.LayoutParams(dp(56), dp(40)));
+        row.addView(symbol, new LinearLayout.LayoutParams(dp(32), dp(36)));
         LinearLayout words = Ui.col(this);
-        words.setPadding(dp(16), 0, 0, 0);
+        words.setPadding(dp(10), 0, dp(4), 0);
         TextView title = text(name, 16, Ui.ink(this));
         words.addView(title, new LinearLayout.LayoutParams(-1, -2));
         if (summary != null && !summary.isEmpty()) {
-            TextView sub = text(summary, 14, Ui.muted(this));
+            TextView sub = text(summary, 13, Ui.muted(this));
+            sub.setPadding(0, dp(3), 0, 0);
             words.addView(sub, new LinearLayout.LayoutParams(-1, -2));
         }
         row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
@@ -183,21 +169,22 @@ public final class SettingsActivity extends ThemedActivity {
         row.setFocusable(true);
         row.setClickable(true);
         row.setOnClickListener(view -> action.run());
-        list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        row.addView(new IconView(this, IconView.Kind.NEXT, Ui.muted(this), null, null),
+                new LinearLayout.LayoutParams(dp(26), dp(32)));
+        group.addView(row, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private void hiddenFiles() {
         LinearLayout row = row("eye", "默认显示隐藏文件", "显示以 . 开头的文件和文件夹");
-        Switch toggle = new Switch(this);
+        ToggleView toggle = new ToggleView(this, ToggleView.Kind.SWITCH, null);
         toggle.setContentDescription("默认显示隐藏文件");
-        Compatibility.switchShowText(toggle,false);
         toggle.setChecked(prefs.getBoolean("show_hidden", false));
         toggle.setOnCheckedChangeListener((button, checked) -> prefs.edit().putBoolean("show_hidden", checked).apply());
         LinearLayout.LayoutParams switchLayout = new LinearLayout.LayoutParams(dp(48), dp(48));
-        switchLayout.leftMargin = dp(12);
+        switchLayout.leftMargin = dp(4);
         row.addView(toggle, switchLayout);
         row.setOnClickListener(view -> toggle.setChecked(!toggle.isChecked()));
-        list.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        group.addView(row, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private void crashLog() {
@@ -211,7 +198,7 @@ public final class SettingsActivity extends ThemedActivity {
         text.setTextIsSelectable(true);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(text);
-        new AlertDialog.Builder(this).setTitle("崩溃日志").setView(scroll)
+        new AppDialog.Builder(this).setTitle("崩溃日志").setView(scroll)
                 .setPositiveButton("复制", (dialog, which) -> ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
                         .setPrimaryClip(ClipData.newPlainText("崩溃日志", copied)))
                 .setNegativeButton("关闭", null).show();
@@ -221,14 +208,14 @@ public final class SettingsActivity extends ThemedActivity {
         List<String> paths = new ArrayList<>();
         paths.add("scrcpy-LICENSE.txt");
         collectAssets("third_party", paths);
-        new AlertDialog.Builder(this).setTitle("开源许可与版权声明")
+        new AppDialog.Builder(this).setTitle("开源许可与版权声明")
                 .setItems(paths.toArray(new String[0]), (dialog, which) -> {
                     try (InputStream in = getAssets().open(paths.get(which))) {
                         TextView text = Ui.text(this, new String(MainActivity.readAll(in, 512 * 1024), "UTF-8"), 12);
                         text.setTextIsSelectable(true);
                         ScrollView scroll = new ScrollView(this);
                         scroll.addView(text);
-                        new AlertDialog.Builder(this).setTitle(paths.get(which)).setView(scroll)
+                        new AppDialog.Builder(this).setTitle(paths.get(which)).setView(scroll)
                                 .setPositiveButton("关闭", null).show();
                     } catch (IOException error) { Ui.message(this, "无法读取许可", error.getMessage()); }
                 }).setNegativeButton("关闭", null).show();
@@ -285,8 +272,6 @@ public final class SettingsActivity extends ThemedActivity {
             paint.setStrokeCap(Paint.Cap.ROUND); paint.setStrokeJoin(Paint.Join.ROUND);
             Path path = new Path();
             switch (kind) {
-                case "back":
-                    canvas.drawLine(-7, 0, 7, 0, paint); canvas.drawLine(-7, 0, 0, -7, paint); canvas.drawLine(-7, 0, 0, 7, paint); break;
                 case "lock":
                     canvas.drawRoundRect(new RectF(-7, -2, 7, 10), 1, 1, paint);
                     canvas.drawArc(new RectF(-4.5f, -9, 4.5f, 2), 180, 190, false, paint);

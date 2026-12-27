@@ -68,6 +68,10 @@ public final class ScreenController implements Closeable {
         this.context = context.getApplicationContext(); this.session = session; this.listener = listener;
     }
     public boolean running() { Run r = current; return r != null && r.alive; }
+    boolean hasVideoOutput() {
+        Run run = current;
+        return run != null && run.alive && run.videoOutput;
+    }
     public boolean normalMode() { Run r = current; return r != null && r.alive && !r.options.compatibility; }
     public void start(Options options, Surface surface) {
         if (closed) throw new IllegalStateException("Controller closed");
@@ -359,7 +363,7 @@ public final class ScreenController implements Closeable {
         volatile Future<?> future;
         volatile AdbStream videoStream, control, server;
         volatile Decoder decoder;
-        volatile boolean serverLaunchAttempted, serverExited;
+        volatile boolean serverLaunchAttempted, serverExited, videoOutput;
         boolean cleaned;
         volatile boolean legacyScreenshotNotice;
         Run(Options options) { this.options = options; }
@@ -427,12 +431,13 @@ public final class ScreenController implements Closeable {
                     while (active && isCurrent(run)) {
                         int index = codec.dequeueOutputBuffer(info, 10000);
                         if (index >= 0) {
-                            if (run.options.renderAllFrames) codec.releaseOutputBuffer(index, true);
-                            else {
+                            if (!run.options.renderAllFrames) {
                                 int next;
                                 while ((next = codec.dequeueOutputBuffer(info, 0)) >= 0) { codec.releaseOutputBuffer(index, false); index = next; }
-                                codec.releaseOutputBuffer(index, true);
                             }
+                            // Publish before release, which can immediately trigger a texture callback.
+                            run.videoOutput = true;
+                            codec.releaseOutputBuffer(index, true);
                         }
                     }
                 } catch (RuntimeException e) { if (active) failure = new IOException("视频解码失败：" + detail(e), e); }

@@ -1,7 +1,6 @@
 package io.github.devicebridge.android;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.SharedPreferences;
 import io.github.devicebridge.core.AdbServerEndpoint;
@@ -33,7 +32,7 @@ final class ExternalAdbController {
         if(!current())return;
         HostServerClient client=BridgeRuntime.get().externalServer();
         if(client!=null&&client.state()==HostServerClient.State.CONNECTED){refresh(client);return;}
-        AlertDialog dialog=new AlertDialog.Builder(activity).setTitle(client==null?"刷新设备列表":"旧服务已失效，请重新选择")
+        AppDialog dialog=new AppDialog.Builder(activity).setTitle(client==null?"刷新设备列表":"旧服务已失效，请重新选择")
             .setItems(new String[]{"检查USB设备","连接外部ADB服务"},(d,which)->{if(!current())return;if(which==0)host.chooseUsb();else configure();})
             .setNegativeButton("取消",null).show();
         own(dialog);
@@ -76,7 +75,7 @@ final class ExternalAdbController {
             HostServerClient.Device device=devices.get(i);
             labels[i]=device.label()+"\ntransport_id: "+(device.transportId.isEmpty()?"未提供，不能可靠选择":device.transportId);
         }
-        AlertDialog.Builder builder=new AlertDialog.Builder(activity).setTitle("外部ADB设备 · "+client.endpoint());
+        AppDialog.Builder builder=new AppDialog.Builder(activity).setTitle("外部ADB设备 · "+client.endpoint());
         if(devices.isEmpty())builder.setMessage("服务未列出设备。请在该服务的宿主上连接设备后刷新。");
         else builder.setItems(labels,(dialog,index)->{
             if(!selected(client))return;
@@ -92,7 +91,7 @@ final class ExternalAdbController {
                 host.open(session);
             });
         });
-        AlertDialog dialog=builder.setPositiveButton("刷新",(d,w)->{if(selected(client))refresh(client);})
+        AppDialog dialog=builder.setPositiveButton("刷新",(d,w)->{if(selected(client))refresh(client);})
             .setNeutralButton("更换服务",(d,w)->{if(selected(client))configure();})
             .setNegativeButton("关闭",(d,w)->{if(current())host.refreshHome();}).show();
         own(dialog);
@@ -103,7 +102,7 @@ final class ExternalAdbController {
         if(client==null){
             Ui.confirm(activity,"重置本应用ADB会话","将断开金甲虫ADB助手当前所有直连会话，正在执行的操作会中断。\n独立Java客户端没有需重启的本机native ADB服务器。",()->{if(current()&&BridgeRuntime.get().externalServer()==null){BridgeRuntime.get().disconnectAll();host.refreshHome();}});return;
         }
-        AlertDialog dialog=new AlertDialog.Builder(activity).setTitle("ADB服务 · "+client.endpoint())
+        AppDialog dialog=new AppDialog.Builder(activity).setTitle("ADB服务 · "+client.endpoint())
             .setItems(new String[]{"刷新设备列表","重新连接服务（不重启）","断开本应用的服务连接","停止外部ADB服务器"},(d,w)->{
                 if(!selected(client))return;
                 if(w==0)refresh(client);

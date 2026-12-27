@@ -11,9 +11,14 @@ public final class ScreenAppearanceTests extends ScreenAppearanceActivity {
     private View screenshotAction;
     private final List<View> navigationActions = new ArrayList<>();
     private boolean firstFrame, resumed, online;
+    private int frameWidth, frameHeight;
+    private final SurfaceTexture activeTexture = new SurfaceTexture();
+    private static final class Options { boolean compatibility; }
+    private final Options options = new Options();
     private boolean connected() { return online; }
     private static final class Controller {
-        boolean running = true;
+        boolean running = true, videoOutput;
+        boolean hasVideoOutput() { return running && videoOutput; }
         boolean running() { return running; }
     }
     private Controller controller = new Controller();
@@ -30,6 +35,7 @@ public final class ScreenAppearanceTests extends ScreenAppearanceActivity {
         activeScreen();
         settingsAndPinnedMode();
         manualRecreation();
+        firstVideoFrame();
         screenshotActionWhileBusy();
         System.out.println("REMOTE APPEARANCE FRAGMENT TESTS: " + checks + " passed");
     }
@@ -125,6 +131,34 @@ public final class ScreenAppearanceTests extends ScreenAppearanceActivity {
 
     private static int checks;
 
+    private static void firstVideoFrame() {
+        ScreenAppearanceTests f = new ScreenAppearanceTests();
+        f.online = f.viewing = f.resumed = true;
+        f.frameWidth = 360;
+        f.frameHeight = 640;
+        f.screenshotAction = new View();
+        f.updateControlAvailability();
+        f.onStatus("等待首帧");
+        f.onSurfaceTextureUpdated(f.activeTexture);
+        check(!f.firstFrame && !f.screenshotAction.enabled && "等待首帧".equals(f.status.text),
+                "texture layout without decoder output does not enable control");
+        f.controller.videoOutput = true;
+        f.onSurfaceTextureUpdated(new SurfaceTexture());
+        check(!f.firstFrame, "a stale texture cannot activate the new session");
+        f.onSurfaceTextureUpdated(f.activeTexture);
+        check(f.firstFrame && f.screenshotAction.enabled && "H.264 投屏 · 360 × 640".equals(f.status.text),
+                "the first displayed video frame enables the toolbar");
+        f.onStatus("等待首帧");
+        check("H.264 投屏 · 360 × 640".equals(f.status.text), "late startup text cannot replace live dimensions");
+        f.frameWidth = 640;
+        f.frameHeight = 360;
+        f.frameDisplayed(true);
+        check("H.264 投屏 · 640 × 360".equals(f.status.text), "rotation still updates the live dimensions");
+        f.firstFrame = false;
+        f.onStatus("正在重新连接");
+        check("正在重新连接".equals(f.status.text), "a new attempt can show progress");
+    }
+
     private static void screenshotActionWhileBusy() {
         ScreenAppearanceTests f = new ScreenAppearanceTests();
         f.updateControlAvailability();
@@ -172,7 +206,11 @@ public final class ScreenAppearanceTests extends ScreenAppearanceActivity {
     }
 }
 
+final class SurfaceTexture {}
+
 class ScreenAppearanceActivity {
+    public void onStatus(String text) {}
+    public void onSurfaceTextureUpdated(SurfaceTexture texture) {}
     boolean systemDark;
     Boolean pinnedDark;
     int recreations, themeUpdates;
@@ -242,6 +280,7 @@ class View {
     float alpha;
     void setBackgroundColor(int color) { this.color = color; }
     void setTextColor(int color) { this.color = color; }
+    void setText(String text) { this.text = text; }
     void setEnabled(boolean enabled) { this.enabled = enabled; }
     void setAlpha(float alpha) { this.alpha = alpha; }
     void setContentDescription(String description) { this.description = description; }

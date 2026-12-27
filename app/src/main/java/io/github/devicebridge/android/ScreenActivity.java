@@ -1,18 +1,15 @@
 package io.github.devicebridge.android;
 
-import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.content.res.Resources;
-import android.content.res.TypedArray;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 
 import android.graphics.SurfaceTexture;
@@ -28,10 +25,11 @@ import java.io.*;
 import java.text.SimpleDateFormat;
 import java.util.*;
 
-/** Separate connection settings and remote session; ordinary Android controls, no copied artwork. */
+/** Separate connection settings and remote session; restyle the controls without replacing the video surface. */
 public final class ScreenActivity extends ThemedActivity implements ScreenController.Listener, TextureView.SurfaceTextureListener, Ui.DialogOwner {
     private final List<android.app.Dialog> dialogs = new ArrayList<>();
     @Override public void ownDialog(android.app.Dialog dialog) {
+        if (dialogs.contains(dialog)) return;
         dialogs.add(dialog);
         dialog.setOnDismissListener(d -> dialogs.remove(dialog));
     }
@@ -78,7 +76,7 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
             return;
         }
         if (session == null || session.state() != AdbSession.State.CONNECTED) {
-            ownDialog(new AlertDialog.Builder(this).setTitle("未连接设备").setMessage("请先在连接页选择并授权目标设备。")
+            ownDialog(new AppDialog.Builder(this).setTitle("未连接设备").setMessage("请先在连接页选择并授权目标设备。")
                     .setPositiveButton("返回", (d, w) -> finish()).setOnCancelListener(d -> finish()).show());
             return;
         }
@@ -127,34 +125,16 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
     private TextView label(String text, int sp) {
         TextView v = new TextView(this); v.setText(text); v.setTextSize(sp); v.setTextColor(Ui.ink(this)); v.setPadding(dp(12), dp(8), dp(12), dp(8)); return v;
     }
-    private Button button(String text, Runnable action) {
-        Button b = new Button(this); b.setText(text); b.setAllCaps(false); b.setOnClickListener(v -> { if (canControl()) action.run(); });
-        navigationActions.add(b);
-        b.setMinWidth(0);
-        b.setMinimumWidth(0);
-        b.setMinHeight(dp(48));
-        b.setMinimumHeight(dp(48));
-        b.setSingleLine(true);
-        b.setEllipsize(TextUtils.TruncateAt.END);
-        b.setTextSize(14);
-        b.setPadding(dp(4), 0, dp(4), 0);
-        chromeAppearance.add(() -> {
-            b.setTextColor(Ui.ink(this));
-            TypedArray style = obtainStyledAttributes(null, new int[]{android.R.attr.background},
-                    android.R.attr.buttonStyle, 0);
-            Drawable background;
-            try { background = style.getDrawable(0); } finally { style.recycle(); }
-            if (background != null) {
-                int start = b.getPaddingStart(), end = b.getPaddingEnd();
-                int top = b.getPaddingTop(), bottom = b.getPaddingBottom();
-                b.setBackground(background);
-                b.setPaddingRelative(start, top, end, bottom);
-            }
-        });
-        return b;
+    private ActionButton button(String text, Runnable action) {
+        ActionButton key = Ui.button(this, text, () -> { if (canControl()) action.run(); });
+        key.setSingleLine(true);
+        key.setTextSize(14);
+        key.setPadding(dp(3), 0, dp(3), 0);
+        navigationActions.add(key);
+        chromeAppearance.add(() -> key.colors(Ui.ink(this), 0));
+        return key;
     }
     private LinearLayout column() { LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); return l; }
-    private CheckBox check(String title, boolean selected) { CheckBox c = new CheckBox(this); c.setText(title); c.setChecked(selected); c.setPadding(dp(12), dp(8), dp(12), dp(8)); return c; }
     private void showSettings() {
         viewing = false;
         releasePointers(); frameWidth = frameHeight = 0;
@@ -169,7 +149,7 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         LinearLayout toolbar = toolbar("远程控制", this::settingsNavigation, true);
         addToolbarAction(toolbar, toolbarIcon(Icon.HELP, "帮助", this::help));
         View overflow = toolbarIcon(Icon.MORE, "更多选项", null);
-        overflow.setOnClickListener(v -> settingsMenu(v));
+        overflow.setOnClickListener(v -> settingsMenu());
         addToolbarAction(toolbar, overflow);
         outer.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(56)));
 
@@ -187,32 +167,30 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         readSettings();
         options.turnScreenOff = options.turnScreenOff && !options.compatibility; saveSettings();
         if (options.turnScreenOff || options.stayAwake) {
-            ownDialog(new AlertDialog.Builder(this).setTitle("确认远控设置").setMessage("目标：" + targetDescription + "\n会话中将按设置改变目标物理屏幕/保持唤醒状态。正常退出时服务端尝试恢复；断线或系统限制可能影响恢复。")
+            ownDialog(new AppDialog.Builder(this).setTitle("确认远控设置").setMessage("目标：" + targetDescription + "\n会话中将按设置改变目标物理屏幕/保持唤醒状态。正常退出时服务端尝试恢复；断线或系统限制可能影响恢复。")
                     .setNegativeButton("取消", null).setPositiveButton("连接", (d, w) -> { if (!viewing) showScreen(); }).show());
         } else showScreen();
     }
     private void settingsNavigation() {
-        ownDialog(new AlertDialog.Builder(this).setTitle("当前设备：" + targetDescription)
+        ownDialog(new AppDialog.Builder(this).setTitle("当前设备：" + targetDescription)
                 .setItems(new String[]{"返回设备管理", "高级设置", "控制帮助"}, (d, which) -> {
                     if (which == 0) finish(); else if (which == 1) advanced(); else help();
                 }).setNegativeButton("取消", null).show());
     }
-    private void settingsMenu(View anchor) {
-        PopupMenu menu = new PopupMenu(this, anchor);
-        menu.getMenu().add(0, 0, 0, "高级设置"); menu.getMenu().add(0, 1, 1, "当前设备"); menu.getMenu().add(0, 2, 2, "开源组件");
-        menu.setOnMenuItemClickListener(item -> {
-            if (item.getItemId() == 0) advanced();
-            else if (item.getItemId() == 1) ownDialog(new AlertDialog.Builder(this).setTitle("当前设备").setMessage(targetDescription).setPositiveButton("确定", null).show());
-            else provenance();
-            return true;
-        }); menu.show();
+    private void settingsMenu() {
+        new AppDialog.Builder(this).setTitle("远控选项")
+                .setItems(new String[]{"高级设置", "当前设备", "开源组件"}, (dialog, which) -> {
+                    if (which == 0) advanced();
+                    else if (which == 1) Ui.message(this, "当前设备", targetDescription);
+                    else provenance();
+                }).setNegativeButton("关闭", null).show();
     }
     private void provenance() { RemoteSettingsView.showProvenance(this); }
     private LinearLayout toolbar(String title, Runnable back, boolean navigation) {
         LinearLayout bar = new LinearLayout(this); bar.setGravity(Gravity.CENTER_VERTICAL);
         addToolbarAction(bar, toolbarIcon(navigation ? Icon.NAVIGATION : Icon.BACK,
                 navigation ? "导航" : "退出远程控制", back));
-        TextView name = new TextView(this); name.setText(title); name.setTextSize(18); name.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = new TextView(this); name.setText(title); name.setTextSize(18); name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); name.setGravity(Gravity.CENTER_VERTICAL);
         name.setPaddingRelative(dp(navigation ? 8 : 4), 0, dp(navigation ? 4 : 2), 0);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
@@ -272,7 +250,7 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
             }
             @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(info);
-                if (isClickable()) info.setClassName(Button.class.getName());
+                if (isClickable()) info.setClassName("android.widget.Button");
             }
         };
         icon.setContentDescription(description); icon.setFocusable(true);
@@ -424,18 +402,9 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
     }
     private void sessionMenu() {
         String[] items = {"重新投屏", "输入文本", "本机显示方向", "旋转目标屏幕", "目标物理屏幕", "连接参数", "控制帮助"};
-        ArrayAdapter<String> actions = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, items) {
-            @Override public boolean areAllItemsEnabled() { return false; }
-            @Override public boolean isEnabled(int i) { return i == 1 ? canControl() : (i != 3 && i != 4) || (canControl() && !options.compatibility); }
-            @Override public View getView(int i, View view, ViewGroup parent) {
-                View row = super.getView(i, view, parent);
-                row.setEnabled(isEnabled(i));
-                row.setAlpha(row.isEnabled() ? 1f : .45f);
-                return row;
-            }
-        };
-        ownDialog(new AlertDialog.Builder(this).setTitle("远程控制").setAdapter(actions, (d, which) -> {
-            if (!actions.isEnabled(which)) return;
+        java.util.function.IntPredicate enabled = i -> i == 1 ? canControl() :
+                (i != 3 && i != 4) || (canControl() && !options.compatibility);
+        ownDialog(new AppDialog.Builder(this).setTitle("远程控制").enabledWhen(enabled).setItems(items, (d, which) -> {
             switch (which) {
                 case 0: reconnect(); break;
                 case 1: inputText(); break;
@@ -473,7 +442,7 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         startIfReady();
     }
     private void showStatusDetails() {
-        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("投屏状态")
+        AppDialog.Builder dialog = new AppDialog.Builder(this).setTitle("投屏状态")
                 .setMessage(status.getText()).setPositiveButton("关闭", null);
         if (statusError && !controller.running()) {
             dialog.setNeutralButton("重新投屏", (d, w) -> reconnect());
@@ -483,26 +452,29 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
     }
     private void advanced() { RemoteSettingsView.showAdvanced(this); }
     private void chooseOrientation() {
-        ownDialog(new AlertDialog.Builder(this).setTitle("本机显示方向").setSingleChoiceItems(new String[]{"跟随系统", "竖屏", "横屏"}, orientationIndex, (d, w) -> {
+        ownDialog(new AppDialog.Builder(this).setTitle("本机显示方向").setSingleChoiceItems(new String[]{"跟随系统", "竖屏", "横屏"}, orientationIndex, (d, w) -> {
             orientationIndex = w; saveSettings(); applyOrientation(); d.dismiss();
         }).setNegativeButton("取消", null).show());
     }
     private void applyOrientation() { setRequestedOrientation(orientationIndex == 1 ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : orientationIndex == 2 ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED); }
     private void choosePower() {
         if (options.compatibility) { onError("兼容模式不支持独立熄屏控制"); return; }
-        ownDialog(new AlertDialog.Builder(this).setTitle("目标物理屏幕").setMessage("只改变物理屏幕显示，继续投屏；正常退出时尝试恢复。")
+        ownDialog(new AppDialog.Builder(this).setTitle("目标物理屏幕").setMessage("只改变物理屏幕显示，继续投屏；正常退出时尝试恢复。")
                 .setNegativeButton("取消", null).setNeutralButton("点亮", (d,w) -> { if (canControl()) controller.screenPower(true); }).setPositiveButton("熄灭", (d,w) -> { if (canControl()) controller.screenPower(false); }).show());
     }
     private void help() { RemoteSettingsView.showHelp(this); }
     private void inputText() {
-        EditText input = new EditText(this); input.setHint(options.compatibility ? "可打印英文字符，不含 %" : "输入要发送到目标设备的文本"); input.setMinLines(2);
+        InputField input = Ui.edit(this, options.compatibility ? "可打印英文字符，不含 %" : "输入要发送到目标设备的文本"); input.setSingleLine(false); input.setMinLines(2);
         LinearLayout layout = column(); layout.setPadding(dp(16),0,dp(16),0); layout.addView(input);
-        CheckBox paste = check("粘贴（覆盖目标剪贴板，可发送中文）", false); paste.setEnabled(!options.compatibility); layout.addView(paste);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("输入文本").setView(layout).setNegativeButton("取消", null).setPositiveButton("发送", null).create();
-        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            if (!canControl()) { input.setError("请等待投屏恢复"); return; }
+        ToggleView paste = new ToggleView(this, ToggleView.Kind.CHECK, "粘贴（覆盖目标剪贴板，可发送中文）");
+        paste.setEnabled(!options.compatibility);
+        if (options.compatibility) paste.setAlpha(.5f);
+        layout.addView(paste);
+        AppDialog dialog = new AppDialog.Builder(this).setTitle("输入文本").setView(layout).setNegativeButton("取消", null).setPositiveButton("发送", null).create();
+        dialog.setOnShowListener(d -> dialog.getButton(AppDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (!canControl()) { input.invalid("请等待投屏恢复"); return; }
             try { if (paste.isChecked()) controller.pasteText(input.getText().toString()); else controller.text(input.getText().toString()); dialog.dismiss(); }
-            catch (RuntimeException e) { input.setError(e.getMessage()); }
+            catch (RuntimeException e) { input.invalid(e.getMessage()); }
         })); dialog.show(); ownDialog(dialog);
     }
     private void captureExport() {
@@ -533,7 +505,7 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         });
     }
     private void screenshotError(String detail) {
-        Toast.makeText(getApplicationContext(), detail, Toast.LENGTH_LONG).show();
+        Ui.notice(this, detail);
     }
     private boolean screenshotBusy() { return exporting || savingScreenshot || exportPng != null; }
     private void updateControlAvailability() {
@@ -579,7 +551,7 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
                 savingScreenshot = false;
                 if (!isFinishing() && !isDestroyed()) updateControlAvailability();
                 if (failure != null) screenshotError(failure);
-                else Toast.makeText(getApplicationContext(), "截图已保存", Toast.LENGTH_SHORT).show();
+                else Ui.notice(this, "截图已保存");
             });
         }, "jinjiachong-png-export").start();
     }
@@ -630,6 +602,10 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         try { controller.start(options, surface); } catch (RuntimeException e) { onError(e.getMessage()); }
     }
     @Override public void onStatus(String text) {
+        // Startup progress can arrive after the texture has already displayed a frame.
+        if (!firstFrame) setStatusText(text);
+    }
+    private void setStatusText(String text) {
         statusError = false;
         if (status != null) status.setText(text);
         updateStatusColor();
@@ -638,7 +614,7 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         if (!connected()) { leaveDisconnected(); return; }
         String detail = error == null ? "远控失败" : error;
         if (!viewing || controller.running() || statusError) {
-            Toast.makeText(this, detail, Toast.LENGTH_LONG).show();
+            Ui.notice(this, detail);
             return;
         }
         firstFrame = false;
@@ -646,7 +622,7 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         statusError = true;
         if (status != null) status.setText("投屏中断，点此重试 · " + detail);
         updateStatusColor();
-        Toast.makeText(this, detail, Toast.LENGTH_LONG).show();
+        Ui.notice(this, detail);
     }
     @Override public void onFrame(Bitmap bitmap, int width, int height) {
         if (!viewing) { bitmap.recycle(); return; }
@@ -665,7 +641,7 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
         if (!firstFrame) { firstFrame = true; updateControlAvailability(); }
     }
     private void showFrameStatus() {
-        onStatus((options.compatibility ? "兼容截图" : "H.264 投屏") + " · " + frameWidth + " × " + frameHeight);
+        setStatusText((options.compatibility ? "兼容截图" : "H.264 投屏") + " · " + frameWidth + " × " + frameHeight);
     }
     private boolean updateSize(int width, int height) {
         boolean resized = frameWidth != width || frameHeight != height;
@@ -692,8 +668,9 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
     @Override public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) { }
     @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) { if (texture == activeTexture) { if (controller != null) controller.stop(); firstFrame = false; updateControlAvailability(); disposeSurface(); } return true; }
     @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {
+        // Layout changes can update the texture before the decoder has submitted a frame.
         if (!firstFrame && texture == activeTexture && viewing && resumed
-                && frameWidth > 0 && frameHeight > 0 && controller.running()) frameDisplayed(false);
+                && frameWidth > 0 && frameHeight > 0 && controller.hasVideoOutput()) frameDisplayed(false);
     }
     private void disposeSurface() { activeTexture = null; if (surface != null) { surface.release(); surface = null; } }
     private void applyFullscreen(boolean enabled) {
@@ -739,7 +716,7 @@ public final class ScreenActivity extends ThemedActivity implements ScreenContro
     }
     @Override protected void onSaveInstanceState(Bundle out) { out.putBoolean("viewing", viewing); super.onSaveInstanceState(out); }
     @Override public void onBackPressed() { if (viewing) confirmExit(); else super.onBackPressed(); }
-    private void confirmExit() { ownDialog(new AlertDialog.Builder(this).setTitle("退出远程控制？").setMessage("将停止投屏并释放控制会话，ADB 连接仍可用于其他功能。")
+    private void confirmExit() { ownDialog(new AppDialog.Builder(this).setTitle("退出远程控制？").setMessage("将停止投屏并释放控制会话，ADB 连接仍可用于其他功能。")
             .setNegativeButton("取消", null).setPositiveButton("退出", (d,w) -> { viewing = false; releasePointers(); controller.stop(); finish(); }).show()); }
     private void setResolution() { options.shortSide = resolutionIndex > 1 ? new int[]{1080,720,540,360}[resolutionIndex-2] : 0; options.maxDimension = resolutionIndex == 0 ? 0 : 1920; }
     private void readSettings() {

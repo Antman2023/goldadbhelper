@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.devicebridge.widgettests">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+    <application android:label="GoldenBeetle widget tests" />
+    <instrumentation android:name="io.github.devicebridge.android.WidgetTests"
+                     android:targetPackage="io.github.devicebridge.goldenbeetle" />
+</manifest>

@@ -1,11 +1,27 @@
 package io.github.devicebridge.android;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.res.Configuration;
+import java.util.ArrayList;
 
 /** The default uses the system configuration without applying an override. */
-abstract class ThemedActivity extends Activity {
+abstract class ThemedActivity extends Activity implements Ui.DialogOwner {
+    private final ArrayList<Dialog> windows = new ArrayList<>();
+
+    @Override public void ownDialog(Dialog dialog) {
+        if (windows.contains(dialog)) return;
+        windows.add(dialog);
+        dialog.setOnDismissListener(ignored -> windows.remove(dialog));
+    }
+
+    @Override protected void onDestroy() {
+        for (Dialog dialog : new ArrayList<>(windows)) if (dialog.isShowing()) dialog.dismiss();
+        windows.clear();
+        super.onDestroy();
+    }
+
     static final int FOLLOW_SYSTEM = 0, LIGHT = 1, DARK = 2;
     private static final String APPEARANCE = "appearance";
     private int appliedAppearance;

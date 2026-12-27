@@ -16,8 +16,6 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
-import android.widget.CompoundButton;
-import android.widget.Switch;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -45,8 +43,6 @@ final class Compatibility {
             decor.setSystemUiVisibility(lightStatus ? flags | mask : flags & ~mask);
         }
     }
-    static void buttonTint(CompoundButton button, ColorStateList color) { if (Build.VERSION.SDK_INT >= 21) Api21.buttonTint(button, color); }
-    static void switchShowText(Switch view, boolean value) { if (Build.VERSION.SDK_INT >= 21) Api21.switchShowText(view, value); }
     static String[] splitSourceDirs(ApplicationInfo info) { return Build.VERSION.SDK_INT >= 21 ? Api21.splitSourceDirs(info) : null; }
     static String usbSerial(android.hardware.usb.UsbDevice device) { return Build.VERSION.SDK_INT >= 21 ? Api21.usbSerial(device) : null; }
     static String usbProductName(android.hardware.usb.UsbDevice device) { return Build.VERSION.SDK_INT >= 21 ? Api21.usbProductName(device) : device.getDeviceName(); }
@@ -237,8 +233,6 @@ final class Compatibility {
             window.setStatusBarColor(status);
             window.setNavigationBarColor(navigation);
         }
-        static void buttonTint(CompoundButton button, ColorStateList color) { button.setButtonTintList(color); }
-        static void switchShowText(Switch view, boolean value) { view.setShowText(value); }
         static String[] splitSourceDirs(ApplicationInfo info) { return info.splitSourceDirs; }
         static File noBackupFilesDir(Context context) { return context.getNoBackupFilesDir(); }
         static ByteBuffer inputBuffer(MediaCodec codec, int index) { return codec.getInputBuffer(index); }

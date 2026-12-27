@@ -2,7 +2,18 @@
   <style name="AppTheme" parent="PlatformAppearance">
     <item name="android:fontFamily">sans</item>
     <item name="android:windowBackground">@color/ui_page</item>
+    <item name="android:scrollbarSize">3dp</item>
+    <item name="android:scrollbarThumbVertical">@drawable/ui_scroll_thumb</item>
     <item name="android:windowActionModeOverlay">true</item>
   </style>
   <style name="PlatformAppearance" parent="android:style/Theme.Holo.Light.NoActionBar" />
+  <style name="AppModal" parent="AppTheme">
+    <item name="android:windowIsFloating">true</item>
+    <item name="android:windowNoTitle">true</item>
+    <item name="android:windowBackground">@android:color/transparent</item>
+    <item name="android:backgroundDimEnabled">true</item>
+    <item name="android:windowCloseOnTouchOutside">true</item>
+    <item name="android:windowMinWidthMinor">0dp</item>
+    <item name="android:windowMinWidthMajor">0dp</item>
+  </style>
 </resources>

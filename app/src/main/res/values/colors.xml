@@ -1,13 +1,13 @@
 <resources>
-  <color name="ui_page">#F7F7F7</color>
+  <color name="ui_page">#F3F6FB</color>
   <color name="ui_surface">#FFFFFF</color>
-  <color name="ui_raised">#EEEEEE</color>
-  <color name="ui_ink">#263238</color>
-  <color name="ui_muted">#59666F</color>
-  <color name="ui_divider">#DEE4EA</color>
-  <color name="ui_accent">#1468B6</color>
+  <color name="ui_raised">#E8EEF6</color>
+  <color name="ui_ink">#16263C</color>
+  <color name="ui_muted">#53667E</color>
+  <color name="ui_divider">#DCE5F0</color>
+  <color name="ui_accent">#135DD1</color>
   <color name="ui_on_accent">#FFFFFF</color>
-  <color name="ui_selected">#E8F0FC</color>
+  <color name="ui_selected">#E7F0FF</color>
   <color name="ui_success">#237241</color>
   <color name="ui_danger">#A82626</color>
   <color name="ui_warning">#8B5200</color>
@@ -21,4 +21,6 @@
   <color name="ui_floating_surface">#EEFAFAFA</color>
   <color name="ui_status_bar">#34383D</color>
   <color name="ui_navigation_bar">#202124</color>
+  <color name="ui_track">#778BA4</color>
+  <color name="ui_scroll_thumb">#666A80A0</color>
 </resources>

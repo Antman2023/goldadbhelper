@@ -8,7 +8,7 @@ import java.util.function.Consumer;
 public final class Nav02LifecycleTests extends Activity {
     private final List<Future<?>> tasks=new ArrayList<>();
     private final List<OperationScope> scopes=new ArrayList<>();
-    private final Map<OperationScope,ProgressDialog> progressDialogs=new IdentityHashMap<>();
+    private final Map<OperationScope,AppDialog> progressDialogs=new IdentityHashMap<>();
     private final RetainedModuleState<AdbSession> moduleState=new RetainedModuleState<>();
     private final ModulePage[] modulePages=new ModulePage[7];
     private ModulePage buildingPage;
@@ -26,11 +26,11 @@ public final class Nav02LifecycleTests extends Activity {
     private Reconnect reconnectPage,lastRetry;
     private static final Map<AdbSession,String> usbIds=new WeakHashMap<>();
     private String path="/sdcard";
-    private AlertDialog transferResult;
+    private AppDialog transferResult;
     private final Runnable transferListener=this::showTransferResult;
     private void showTransferResult(){}
     private void showDevice(int index,String directory){showDevice(index);path=directory;}
-    private AlertDialog reconnectDialog;
+    private AppDialog reconnectDialog;
     private final Object root=new Object();
     private String retry;
     private final Preferences prefs=new Preferences();
@@ -62,7 +62,7 @@ public final class Nav02LifecycleTests extends Activity {
         return value;
     }
     private void revisit(){moduleState.activate((page+1)%7);moduleState.activate(page);generation++;}
-    private ProgressDialog activeDialog(){return progressDialogs.values().iterator().next();}
+    private AppDialog activeDialog(){return progressDialogs.values().iterator().next();}
     private void assertDetached(String label){check(scopes.isEmpty()&&tasks.isEmpty()&&progressDialogs.isEmpty()&&ownedDialogs.isEmpty(),label);}
     public static void main(String[] args){
         lateInitialSuccess(false);lateInitialSuccess(true);lateInitialFailure(false);lateInitialFailure(true);
@@ -111,11 +111,11 @@ public final class Nav02LifecycleTests extends Activity {
         Nav02LifecycleTests f=fixture(2);int[] called={0};
         for(int i=0;i<4;i++)f.workScoped("queued",scope->{called[0]++;return "unused";},value->{called[0]+=100;});
         List<Future<?>> queued=new ArrayList<>(f.tasks);List<OperationScope> oldScopes=new ArrayList<>(f.scopes);
-        List<ProgressDialog> dialogs=new ArrayList<>(f.progressDialogs.values());
+        List<AppDialog> dialogs=new ArrayList<>(f.progressDialogs.values());
         f.cancelScopedWork();f.assertDetached("queued lifecycle cancellation synchronously releases navigation/UI");
         for(Future<?> task:queued)check(task.isCancelled(),"queued future cancelled");
         for(OperationScope scope:oldScopes)check(scope.isCancelled(),"queued scope synchronously cancelled");
-        for(ProgressDialog dialog:dialogs)check(!dialog.isShowing(),"queued progress window dismissed");
+        for(AppDialog dialog:dialogs)check(!dialog.isShowing(),"queued progress window dismissed");
         BridgeRuntime.IO.runAll();check(called[0]==0&&BridgeRuntime.UI.callbacks.isEmpty(),"cancelled-before-start task never needs UI cleanup callback");
         f.cancelScopedWork();f.assertDetached("repeated lifecycle cancellation is harmless");
         f.revisit();f.workScoped("new",scope->"new",value->{called[0]++;});BridgeRuntime.IO.runNext();BridgeRuntime.UI.take().run();
@@ -207,7 +207,7 @@ public final class Nav02LifecycleTests extends Activity {
         lost.state=AdbSession.State.FAILED;
         check(BridgeRuntime.get().observer==null&&f.reconnectDialog==null,"background loss shows no dialog");
         f.onResume();
-        AlertDialog dialog=f.reconnectDialog;
+        AppDialog dialog=f.reconnectDialog;
         check(dialog!=null&&f.page==-1&&f.scopes.isEmpty(),"resume prompts for loss and cancels old device work");
         f.offerReconnect(lost);
         check(f.reconnectDialog==dialog,"repeat loss keeps one prompt");
@@ -299,28 +299,25 @@ class Dialog {
     void dismiss(){showing=false;if(onDismiss!=null)onDismiss.run();}
     void cancel(){if(onCancel!=null)onCancel.accept(this);dismiss();}
 }
-class AlertDialog extends Dialog {
+class AppDialog extends Dialog {
     DialogInterface.Listener positive;
     void accept(){positive.onClick(this,0);dismiss();}
     static final class Builder {
-        final AlertDialog dialog=new AlertDialog();
+        final AppDialog dialog=new AppDialog();
         Builder(Object owner){}
         Builder setTitle(String title){return this;}
         Builder setMessage(String message){return this;}
         Builder setNegativeButton(String label,DialogInterface.Listener listener){return this;}
         Builder setPositiveButton(String label,DialogInterface.Listener listener){dialog.positive=listener;return this;}
         Builder setOnCancelListener(Consumer<Dialog> listener){dialog.onCancel=listener;return this;}
-        AlertDialog show(){dialog.show();return dialog;}
+        AppDialog show(){dialog.show();return dialog;}
     }
-}
-class ProgressDialog extends Dialog {
     DialogInterface.Listener cancel;
-    ProgressDialog(Object owner){}void setMessage(String text){}void setCancelable(boolean value){}void setIndeterminate(boolean value){}
+    static AppDialog busy(Object owner,String text){return new AppDialog();}
     void setButton(int button,String text,DialogInterface.Listener listener){cancel=listener;}
     void cancelButton(){cancel.onClick(this,-2);dismiss();}
 }
-class Toast {static final int LENGTH_LONG=1,LENGTH_SHORT=0;static Toast makeText(Object owner,String message,int length){return new Toast();}void show(){}}
-class Ui {static final List<String> messages=new ArrayList<>();static void message(Object owner,String title,String text){messages.add(title+":"+text);}static boolean dark(Activity activity){return activity.systemDark;}}
+class Ui {static void notice(Object owner,String text){}static final List<String> messages=new ArrayList<>();static void message(Object owner,String title,String text){messages.add(title+":"+text);}static boolean dark(Activity activity){return activity.systemDark;}}
 class ManualExecutor extends AbstractExecutorService {
     final Deque<Runnable> queue=new ArrayDeque<>();boolean stopped;
     public void execute(Runnable runnable){queue.addLast(runnable);}void runNext(){queue.removeFirst().run();}void runAll(){while(!queue.isEmpty())runNext();}

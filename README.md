@@ -51,6 +51,18 @@
 
 ## 运行截图
 
+### 新界面预览
+
+当前源码使用统一的按钮、弹窗、选项列表、开关和进度条。外观默认跟随系统，也可在「设置 → 外观」手动选择。输入法、USB 授权和系统文件选择仍由 Android 处理。
+
+| 连接首页 | 远控设置 | 分辨率选择 | Fastboot |
+| --- | --- | --- | --- |
+| [![连接首页](docs/ui/home.png)](docs/ui/home.png) | [![远控设置](docs/ui/remote.png)](docs/ui/remote.png) | [![分辨率选择](docs/ui/choice.png)](docs/ui/choice.png) | [![Fastboot](docs/ui/fastboot.png)](docs/ui/fastboot.png) |
+
+以上为 Android 10 模拟器中的开发版画面。当前发布版见 [Releases](https://github.com/Antman2023/goldadbhelper/releases/latest)。窄屏、大字号和横屏键盘的检查方式见 [界面回归](tests/widgets/README.md)。
+
+### 历史版本截图
+
 以下 **15 张均为金甲虫实际运行截图**，来自 2026-10-12 的隔离官方 Android 8.0 / API 26 / x86 模拟器。点击任意图片查看 480 × 800 原图。仅做无损 PNG 压缩，没有重绘界面或替换显示数据。
 
 图片采用统一宽度单列展示，标题与说明独立排布；11 张稳定页面与操作截图在下方，4 张导航过渡帧收在末尾的折叠区。

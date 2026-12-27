@@ -1,7 +1,6 @@
 package io.github.devicebridge.android;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.Dialog;
 import io.github.devicebridge.core.AdbSession;
 import io.github.devicebridge.core.HostServerClient;
@@ -52,13 +51,13 @@ public final class ExternalAdbControllerTests {
     }
     private static void refreshRouting() throws Exception {
         try (Fixture f = new Fixture()) {
-            f.controller.refresh(); AlertDialog menu = dialog();
+            f.controller.refresh(); AppDialog menu = dialog();
             eq(Arrays.asList("检查USB设备", "连接外部ADB服务"), Arrays.asList(menu.items), "refresh explicitly offers USB or external server");
             check(f.activity.owned.contains(menu), "controller owns refresh dialog");
             menu.negative(); eq(0, f.host.jobs.size(), "cancel refresh menu queues no work");
             f.controller.refresh(); dialog().choose(0); eq(1, f.host.usb, "USB route calls Host once");
             f.controller.refresh(); dialog().choose(1); eq(1, Ui.prompts.size(), "external route asks address");
-            f.controller.refresh(); AlertDialog stale = dialog(); f.host.current = false; stale.choose(0);
+            f.controller.refresh(); AppDialog stale = dialog(); f.host.current = false; stale.choose(0);
             eq(1, f.host.usb, "expired home cannot call USB");
             eq(0, f.host.jobs.size(), "routing never implicitly starts network work");
         }
@@ -87,7 +86,7 @@ public final class ExternalAdbControllerTests {
         try (Fixture f = new Fixture()) {
             SyntheticHostServer server = f.server(MIXED); HostServerClient client = f.connect(server);
             eq(server.endpoint(), f.savedEndpoint(), "successful connect saves exact endpoint");
-            AlertDialog list = dialog(); contains(list.title, server.endpoint(), "list names selected server");
+            AppDialog list = dialog(); contains(list.title, server.endpoint(), "list names selected server");
             eq(6, list.items.length, "online and unavailable devices stay visible");
             contains(list.items[0], "Memory_Pixel (SYNTHETIC_A) · device", "online model, serial and state shown");
             contains(list.items[0], "transport_id: 17", "first exact transport ID shown");
@@ -98,7 +97,7 @@ public final class ExternalAdbControllerTests {
             contains(list.items[5], "no permissions", "permission state shown");
             check(f.activity.owned.contains(list), "controller owns list dialog");
             for (int index = 2; index < 6; index++) {
-                AlertDialog current = f.list(); int jobs = f.host.jobs.size(); current.choose(index);
+                AppDialog current = f.list(); int jobs = f.host.jobs.size(); current.choose(index);
                 eq(jobs, f.host.jobs.size(), "unavailable row schedules no session " + index);
                 eq("设备不可选择", message().title, "unavailable row explains selection failure " + index);
                 contains(message().message, "稳定transport_id", "unavailable row requires stable ID " + index);
@@ -131,7 +130,7 @@ public final class ExternalAdbControllerTests {
             if (mode == 1) f.activity.finishing = true;
             if (mode == 2) f.activity.destroyed = true;
             f.controller.refresh(); f.controller.configure(); f.controller.manage();
-            eq(0, AlertDialog.SHOWN.size() + Ui.prompts.size() + Ui.confirmations.size() + f.host.jobs.size(), "inactive entrypoints stay quiet mode " + mode);
+            eq(0, AppDialog.SHOWN.size() + Ui.prompts.size() + Ui.confirmations.size() + f.host.jobs.size(), "inactive entrypoints stay quiet mode " + mode);
         }
     }
     private static void staleConfiguration() throws Exception {
@@ -174,12 +173,12 @@ public final class ExternalAdbControllerTests {
             Pending<?> job = f.host.last(); job.execute(); HostServerClient candidate = (HostServerClient) job.value;
             HostServerClient newer = null;
             if (failedCas) newer = f.install(f.server(ONLINE)); else f.host.current = false;
-            int windows = AlertDialog.SHOWN.size(); job.deliver();
+            int windows = AppDialog.SHOWN.size(); job.deliver();
             eq(HostServerClient.State.CLOSED, candidate.state(), "unadopted late candidate closed " + failedCas);
             check(candidateServer.allSocketsClosed(), "unadopted candidate tracker released " + failedCas);
             eq(newer, BridgeRuntime.get().externalServer(), "late candidate never replaces newer selection " + failedCas);
             eq(null, f.savedEndpoint(), "late candidate never saves endpoint " + failedCas);
-            eq(windows, AlertDialog.SHOWN.size(), "late candidate opens no list " + failedCas);
+            eq(windows, AppDialog.SHOWN.size(), "late candidate opens no list " + failedCas);
         }
     }
     private static void successfulReplacement() throws Exception {
@@ -198,15 +197,15 @@ public final class ExternalAdbControllerTests {
     private static void staleRefreshAndDialogs() throws Exception {
         try (Fixture f = new Fixture()) {
             SyntheticHostServer server = f.server(ONLINE); f.connect(server);
-            dialog().positive(); Pending<?> refresh = f.host.last(); refresh.execute(); int windows = AlertDialog.SHOWN.size();
-            f.host.current = false; refresh.deliver(); eq(windows, AlertDialog.SHOWN.size(), "late refresh cannot show on expired home");
+            dialog().positive(); Pending<?> refresh = f.host.last(); refresh.execute(); int windows = AppDialog.SHOWN.size();
+            f.host.current = false; refresh.deliver(); eq(windows, AppDialog.SHOWN.size(), "late refresh cannot show on expired home");
             eq(1, server.count("host:devices-l"), "refresh button runs actual devices-l once");
         }
         try (Fixture f = new Fixture()) {
-            HostServerClient old = f.connect(f.server(ONLINE)); AlertDialog stale = dialog();
+            HostServerClient old = f.connect(f.server(ONLINE)); AppDialog stale = dialog();
             f.controller.refresh(); Pending<?> refresh = f.host.last(); refresh.execute();
-            f.install(f.server(ONLINE)); int windows = AlertDialog.SHOWN.size(); refresh.deliver();
-            eq(windows, AlertDialog.SHOWN.size(), "late refresh for old selected server suppressed");
+            f.install(f.server(ONLINE)); int windows = AppDialog.SHOWN.size(); refresh.deliver();
+            eq(windows, AppDialog.SHOWN.size(), "late refresh for old selected server suppressed");
             int jobs = f.host.jobs.size(); stale.choose(0); stale.positive(); stale.neutral();
             eq(jobs, f.host.jobs.size(), "old-server rows and actions cannot select or refresh");
             eq(0, f.host.opened.size(), "old-server row opens nothing");
@@ -218,7 +217,7 @@ public final class ExternalAdbControllerTests {
             contains(message().message, "不会按旧序列号自动重绑", "expired snapshot explains no automatic serial rebind");
         }
         try (Fixture f = new Fixture()) {
-            f.connect(f.server(ONLINE)); AlertDialog stale = dialog(); int jobs = f.host.jobs.size(); f.host.current = false;
+            f.connect(f.server(ONLINE)); AppDialog stale = dialog(); int jobs = f.host.jobs.size(); f.host.current = false;
             stale.choose(0); stale.positive(); stale.neutral(); stale.negative();
             eq(jobs, f.host.jobs.size(), "all expired-home list actions do no new work");
             eq(0, f.host.refreshes, "expired-home close cannot refresh home");
@@ -270,7 +269,7 @@ public final class ExternalAdbControllerTests {
     private static void manageAndDisconnect() throws Exception {
         try (Fixture f = new Fixture()) {
             SyntheticHostServer server = f.server(ONLINE); HostServerClient client = f.connect(server);
-            f.controller.manage(); AlertDialog menu = dialog(); contains(menu.title, server.endpoint(), "management title binds exact endpoint");
+            f.controller.manage(); AppDialog menu = dialog(); contains(menu.title, server.endpoint(), "management title binds exact endpoint");
             contains(menu.items[1], "不重启", "reconnect action never claims restart");
             check(f.activity.owned.contains(menu), "management dialog owned"); menu.choose(1);
             eq(server.endpoint(), prompt().value, "reconnect prompts current endpoint"); prompt().cancel();
@@ -285,7 +284,7 @@ public final class ExternalAdbControllerTests {
             eq(0, server.count("host:kill"), "app-only disconnect sends no kill request");
         }
         try (Fixture f = new Fixture()) {
-            HostServerClient client = f.connect(f.server(ONLINE)); f.controller.manage(); AlertDialog old = dialog(); f.host.current = false;
+            HostServerClient client = f.connect(f.server(ONLINE)); f.controller.manage(); AppDialog old = dialog(); f.host.current = false;
             int jobs = f.host.jobs.size(), confirms = Ui.confirmations.size(); old.choose(0); old.choose(1); old.choose(2); old.choose(3);
             eq(jobs, f.host.jobs.size(), "stale management menu starts no job");
             eq(confirms, Ui.confirmations.size(), "stale menu opens no consequential confirmation");
@@ -391,7 +390,7 @@ public final class ExternalAdbControllerTests {
     private static final class Fixture implements AutoCloseable {
         final TestActivity activity = new TestActivity(); final FakeHost host = new FakeHost(activity);
         final ExternalAdbController controller; final List<SyntheticHostServer> servers = new ArrayList<>(); final List<HostServerClient> installed = new ArrayList<>();
-        Fixture() { BridgeRuntime.get().reset(); Ui.reset(); AlertDialog.SHOWN.clear(); controller = new ExternalAdbController(activity, host); }
+        Fixture() { BridgeRuntime.get().reset(); Ui.reset(); AppDialog.SHOWN.clear(); controller = new ExternalAdbController(activity, host); }
         SyntheticHostServer server(String list) throws Exception { SyntheticHostServer server = new SyntheticHostServer(list); servers.add(server); return server; }
         HostServerClient install(SyntheticHostServer server) throws Exception {
             HostServerClient client = server.client(); installed.add(client); client.connect(2000); BridgeRuntime.get().setForTest(client); return client;
@@ -401,7 +400,7 @@ public final class ExternalAdbControllerTests {
             prepareConnect(server); confirmation().accept(); Pending<?> job = host.last(); job.execute();
             if (job.error != null) throw new AssertionError("Synthetic connect failed", job.error); job.deliver(); return (HostServerClient) job.value;
         }
-        AlertDialog list() { controller.refresh(); Pending<?> job = host.last(); job.execute(); if (job.error != null) throw new AssertionError(job.error); job.deliver(); return dialog(); }
+        AppDialog list() { controller.refresh(); Pending<?> job = host.last(); job.execute(); if (job.error != null) throw new AssertionError(job.error); job.deliver(); return dialog(); }
         void prepareStop() { controller.manage(); dialog().choose(3); }
         String savedEndpoint() { return activity.getSharedPreferences("settings", 0).getString("external_adb_server", null); }
         public void close() throws Exception {
@@ -409,7 +408,7 @@ public final class ExternalAdbControllerTests {
             for (SyntheticHostServer server : servers) { server.close(); if (!server.unexpected.isEmpty()) throw new AssertionError("Unexpected synthetic requests: " + server.unexpected); }
         }
     }
-    private static AlertDialog dialog() { return AlertDialog.SHOWN.get(AlertDialog.SHOWN.size() - 1); }
+    private static AppDialog dialog() { return AppDialog.SHOWN.get(AppDialog.SHOWN.size() - 1); }
     private static Ui.Prompt prompt() { return Ui.prompts.get(Ui.prompts.size() - 1); }
     private static Ui.Confirmation confirmation() { return Ui.confirmations.get(Ui.confirmations.size() - 1); }
     private static Ui.Message message() { return Ui.messages.get(Ui.messages.size() - 1); }

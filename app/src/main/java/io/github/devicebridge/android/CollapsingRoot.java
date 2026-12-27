@@ -112,7 +112,7 @@ final class CollapsingRoot extends LinearLayout {
     }
     private boolean protectedAt(View view, float x, float y) {
         if (view == tabs || sensitive(view) || view instanceof HorizontalScrollView
-                || view instanceof SeekBar || view instanceof CompoundButton
+                || view instanceof SeekBar || view instanceof Checkable
                 || view.canScrollHorizontally(-1) || view.canScrollHorizontally(1)) return true;
         if (!(view instanceof ViewGroup)) return false;
         ViewGroup group = (ViewGroup) view;
